@@ -2,7 +2,7 @@ FROM ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf
 
 USER root
 
-ARG PG_VERSION=15  # Default to 15 if not provided
+ARG PG_VERSION=19  # Default to 15 if not provided
 
 ENV POD_IDENTITY="node1" \
     PATRONI_TTL=45 \
@@ -108,13 +108,17 @@ RUN set -eux; \
         postgresql-${PG_VERSION}-pgvector \
         hostname gettext jq vim \
     "; \
-    version_specific_packages=" \
-        postgresql-${PG_VERSION}-postgis \
-        postgresql-${PG_VERSION}-pgnodemx \
-        postgresql-${PG_VERSION}-pg-failover-slots \
-    "; \
-    if [ "$PG_VERSION" -lt 19 ]; then \
-        version_specific_packages="$version_specific_packages postgresql-${PG_VERSION}-decoderbufs"; \
+    if [ "$PG_VERSION" -eq 19 ]; then \
+        version_specific_packages=" \
+            postgresql-19-postgis-3 \
+        "; \
+    else \
+        version_specific_packages=" \
+            postgresql-${PG_VERSION}-postgis \
+            postgresql-${PG_VERSION}-pgnodemx \
+            postgresql-${PG_VERSION}-decoderbufs \
+            postgresql-${PG_VERSION}-pg-failover-slots \
+        "; \
     fi; \
     apt-get update; \
     apt-get --no-install-recommends install -y \
