@@ -108,23 +108,34 @@ RUN set -eux; \
         postgresql-${PG_VERSION}-pgvector \
         hostname gettext jq vim \
     "; \
-    if [ "$PG_VERSION" -eq 19 ]; then \
-        version_specific_packages=" \
-            postgresql-19-postgis-3 \
-        "; \
-    else \
-        version_specific_packages=" \
-            postgresql-${PG_VERSION}-postgis \
-            postgresql-${PG_VERSION}-pgnodemx \
-            postgresql-${PG_VERSION}-decoderbufs \
-            postgresql-${PG_VERSION}-pg-failover-slots \
-        "; \
+    version_specific_packages=" \
+        postgresql-${PG_VERSION}-postgis \
+        postgresql-${PG_VERSION}-pgnodemx \
+        postgresql-${PG_VERSION}-pg-failover-slots \
+    "; \
+    if [ "$PG_VERSION" -lt 19 ]; then \
+        version_specific_packages="$version_specific_packages postgresql-${PG_VERSION}-decoderbufs"; \
     fi; \
     apt-get update; \
     apt-get --no-install-recommends install -y \
         $common_packages $version_specific_packages; \
     rm -rf /var/lib/apt/lists/*
 
+ARG DECODERBUFS_COMMIT=b72f7c96f9df58176843d0ca5bf8d63857ef299f
+RUN set -eux; \
+    if [ "$PG_VERSION" -eq 19 ]; then \
+        apt-get update; \
+        apt-get --no-install-recommends install -y libprotobuf-c1 libprotobuf-c-dev pkg-config git make gcc ca-certificates; \
+        git clone https://github.com/debezium/postgres-decoderbufs.git /tmp/decoderbufs; \
+        cd /tmp/decoderbufs; \
+        git checkout "$DECODERBUFS_COMMIT"; \
+        make; \
+        make install; \
+        cd /; \
+        rm -rf /tmp/decoderbufs; \
+        apt-get purge -y --auto-remove libprotobuf-c-dev pkg-config git make gcc; \
+        rm -rf /var/lib/apt/lists/*; \
+    fi
 
 # Install LDAP utilities including openldap-clients and necessary libraries
 RUN apt-get update && apt-get install -y \

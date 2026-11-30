@@ -357,7 +357,7 @@ func (r *PatroniReconciler) Reconcile() error {
 		logger.Error("Failed to update Patroni Params, exiting", zap.Error(err))
 		return err
 	}
-	if err := patroni.UpdatePostgreSQLParams(patroniSpec, r.cluster.PatroniUrl, pgVersion); err != nil {
+	if err := patroni.UpdatePostgreSQLParams(patroniSpec, r.cluster.PatroniUrl); err != nil {
 		logger.Error("Failed to update PostgreSQL Params, exiting", zap.Error(err))
 		return err
 	}
