@@ -2,7 +2,7 @@ FROM ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf
 
 USER root
 
-ARG PG_VERSION=19  # Default to 15 if not provided
+ARG PG_VERSION=15  # Default to 15 if not provided
 
 ENV POD_IDENTITY="node1" \
     PATRONI_TTL=45 \
