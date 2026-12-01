@@ -2076,6 +2076,12 @@ spec:
                       type:
                         type: string
                     type: object
+                  drPermanentSlot:
+                    description: |-
+                      DrPermanentSlot makes Patroni keep a permanent physical replication slot named after the cluster,
+                      so that the standby site can always stream from the active site. Enable it on both DR sites.
+                      Requires useSlots, so that max_slot_wal_keep_size limits the WAL kept for the slot.
+                    type: boolean
                   enableShmVolume:
                     type: boolean
                   external:

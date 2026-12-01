@@ -2,9 +2,7 @@ This chapter describes how to deploy and use PostgreSQL in Disaster Recovery sch
 
 # Overview
 
-Postgres Service can be deployed in the Disaster Recovery (DR) scheme with clusters in `active` and `standby` modes using the configuration described in the section Active-Standby PostgreSQL Cluster Deployment Scheme in the _Postgres Operator Maintenance_ chapter. 
-
-For more information about the DR scheme, refer to the [PostgreSQL Service Installation Procedure](../installation.md#active-standby-deployment-in-two-kubernetes-clusters-prerequisites).
+Disaster recovery (DR) uses an active PostgreSQL cluster and a standby PostgreSQL cluster at a separate site. See the [active-standby deployment configuration](active-standby-cluster.md#deployment).
 
 ![Postgres Service DR Scheme](../images/arch/pg-arch-on-prem-dr.png)
 
@@ -26,44 +24,71 @@ Previously, this action was fully manual. Now there is a high level Site Manager
 * In case if `siteManager.httpAuth.enabled` is set to `true`, TokenReview rights should be granted to `postgres-sa` ServiceAccount in PostgreSQL Operator namespace.
 * `siteManager.httpAuth.smNamespace` should be specified if custom name for site-manager NS is used.
 
+# Permanent Replication Slot
+
+Set `patroni.drPermanentSlot: true` in the existing `patroni-core` Helm values for both sites. This setting requires `patroni.useSlots: true`, which is the chart default. If your site values set `patroni.useSlots: false`, change it to `true`. Patroni keeps a permanent physical slot named after the cluster (`patroni` by default), and the standby connects to it using `primary_slot_name`.
+
+Use the same `patroni.clusterName` on both sites when you customize the name. Keep the slot enabled on both sites so either can serve as the WAL source after a switchover. If the remote standby falls behind, the slot retains WAL up to the configured checkpoint limit. Plan for the expected outage duration and available disk space using the [replication slot settings](../installation.md#replication-slots).
+
+## Deployment Order
+
+Deploy the active site before the standby site, and check the slot in between:
+
+1. Install the active site with `patroni.drPermanentSlot: true` and wait for reconciliation to finish.
+2. Confirm that the slot exists on the active leader. Replace `patroni` with `patroni.clusterName` if the deployment sets it:
+
+   ```sql
+   SELECT slot_name, slot_type, active FROM pg_replication_slots WHERE slot_name = 'patroni';
+   ```
+
+3. Install the standby site with `patroni.drPermanentSlot: true` and the `patroni.standbyCluster` configuration shown below.
+
+A standby site that starts before the slot exists cannot attach to `primary_slot_name`, and it reports a missing-slot error until the slot appears.
+
+## Disabling the Slot
+
+Decommission DR before you set `patroni.drPermanentSlot` back to `false`. Scale the standby site down, or remove its `patroni.standbyCluster` configuration, and only then disable the parameter on the active site.
+
+An inactive slot is not evidence that DR is decommissioned. A standby that is restarting, or one on a site that is unreachable, leaves the slot inactive, and the operator removes an inactive slot. That standby cannot reconnect until the slot exists again. While a standby streams through the slot, the operator keeps the slot and reports a reconcile error instead.
+
+The operator manages only a slot that it created, which it records in the `netcracker.com/dr-permanent-slot` annotation on the `PatroniCore` custom resource. It never removes or changes a slot that it did not create.
+
 # Active Postgres Service on cluster-1
 
-PostgresService custom resource has to contain the siteManager configuration and `empty` standbyScluster configuration:
+Use these `patroni-core` values on the active site and leave `patroni.standbyCluster` unset.
 
 ```yaml
-# Patroni standby cluster configuration is empty
-...
 patroni:
-  ...
-#  standbyCluster:
-#    host:
-#    port: 
-...
+  useSlots: true
+  drPermanentSlot: true
+```
 
-# Site Manager configuration
+Configure Site Manager in the `patroni-services` values.
+
+```yaml
 siteManager:
   install: true
   activeClusterHost: "pg-patroni.postgres-service.svc.cluster-2.local"
   activeClusterPort: 5432
-...
 ```
  **Note** `activeClusterHost` and `activeClusterPort` have params of opposite cluster to set `active host` when current patroni cluster is in `standby` mode.  
 
 # Standby Postgres Service on cluster-2
 
-PostgresService custom resource has to contain the siteManager configuration and standbyScluster configuration:
+Use these `patroni-core` values on the standby site. Set `patroni.standbyCluster.host` to the active site's PostgreSQL endpoint.
 
 ```yaml
-# Patroni standby cluster configuration
-...
 patroni:
-  ...
+  useSlots: true
+  drPermanentSlot: true
   standbyCluster:
     host: pg-patroni.postgres-service.svc.cluster-1.local
     port: 5432
-...
+```
 
-# Site Manager configuration
+Configure Site Manager in the `patroni-services` values.
+
+```yaml
 siteManager:
   install: true
   httpAuth:
@@ -72,7 +97,6 @@ siteManager:
     smServiceAccountName: "sm-auth-sa"
   activeClusterHost: "pg-patroni.postgres-service.svc.cluster-1.local"
   activeClusterPort: 5432
-...
 ```
 **Note** `activeClusterHost` and `activeClusterPort` have params of opposite cluster to set `active host` when current patroni cluster is in `standby` mode.
 
