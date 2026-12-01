@@ -17,6 +17,7 @@ package helper
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	genericerror "errors"
 	"fmt"
 	"slices"
@@ -75,6 +76,58 @@ func (ph *PatroniHelper) UpdatePatroniCore(service *qubershipv1.PatroniCore) err
 		return err
 	}
 	return nil
+}
+
+func (ph *PatroniHelper) PatchPatroniCoreAnnotation(cr *qubershipv1.PatroniCore, key string, value *string) error {
+	patch, err := json.Marshal(map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"annotations": map[string]interface{}{key: value},
+		},
+	})
+	if err != nil {
+		return err
+	}
+	crCopy := cr.DeepCopy()
+	if err = ph.kubeClient.Patch(context.TODO(), crCopy, client.RawPatch(types.MergePatchType, patch)); err != nil {
+		logger.Error(fmt.Sprintf("Failed to patch annotation %s on PatroniCore %s", key, cr.Name), zap.Error(err))
+		return err
+	}
+	if annotation, ok := crCopy.Annotations[key]; ok {
+		if cr.Annotations == nil {
+			cr.Annotations = make(map[string]string)
+		}
+		cr.Annotations[key] = annotation
+	} else {
+		delete(cr.Annotations, key)
+	}
+	return nil
+}
+
+func (ph *PatroniHelper) IsReplicationSlotActive(pgHost string, slotName string) (bool, error) {
+	pgC := pgClient.GetPostgresClient(pgHost)
+	if pgC == nil {
+		return false, fmt.Errorf("cannot connect to PostgreSQL at %s: client is not initialized", pgHost)
+	}
+	conn, err := pgC.GetConnection()
+	if err != nil {
+		return false, fmt.Errorf("cannot connect to PostgreSQL at %s: %w", pgHost, err)
+	}
+	defer conn.Release()
+
+	rows, err := conn.Query(context.Background(),
+		"select active from pg_replication_slots where slot_name = $1", slotName)
+	if err != nil {
+		return false, fmt.Errorf("cannot read replication slot %s: %w", slotName, err)
+	}
+	defer rows.Close()
+
+	active := false
+	for rows.Next() {
+		if err = rows.Scan(&active); err != nil {
+			return false, fmt.Errorf("cannot read replication slot %s: %w", slotName, err)
+		}
+	}
+	return active, rows.Err()
 }
 
 func (ph *PatroniHelper) AddNameAndUID(name string, uid types.UID, kind string) error {

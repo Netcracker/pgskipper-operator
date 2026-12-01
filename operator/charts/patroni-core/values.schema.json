@@ -385,6 +385,10 @@
         },
         "useSlots": {
           "type": "boolean",
+          "default": true
+        },
+        "drPermanentSlot": {
+          "type": "boolean",
           "default": false
         },
         "createEndpoint": {

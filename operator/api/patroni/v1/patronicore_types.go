@@ -115,6 +115,7 @@ type Patroni struct {
 	// +kubebuilder:validation:Enum=DEBUG;INFO;WARNING;ERROR;CRITICAL
 	// +kubebuilder:default=WARNING
 	PatroniLogLevel string `json:"patroniLogLevel,omitempty"`
+	DrPermanentSlot bool   `json:"drPermanentSlot,omitempty"`
 }
 
 type External struct {
