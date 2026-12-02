@@ -47,11 +47,9 @@ A standby site that starts before the slot exists cannot attach to `primary_slot
 
 ## Disabling the Slot
 
-Decommission DR before you set `patroni.drPermanentSlot` back to `false`. Scale the standby site down, or remove its `patroni.standbyCluster` configuration, and only then disable the parameter on the active site.
+Decommission DR before you set patroni.drPermanentSlot back to false. Shut down the standby PostgreSQL cluster and ensure that it cannot automatically restart before disabling the parameter on the active site.
 
-An inactive slot is not evidence that DR is decommissioned. A standby that is restarting, or one on a site that is unreachable, leaves the slot inactive, and the operator removes an inactive slot. That standby cannot reconnect until the slot exists again. While a standby streams through the slot, the operator keeps the slot and reports a reconcile error instead.
-
-The operator manages only a slot that it created, which it records in the `netcracker.com/dr-permanent-slot` annotation on the `PatroniCore` custom resource. It never removes or changes a slot that it did not create.
+Warning: Do not remove the patroni.standbyCluster configuration while the active cluster is running. This may promote the standby cluster to an independent primary and cause a split-brain situation.
 
 # Active Postgres Service on cluster-1
 
