@@ -39,7 +39,7 @@ pyparsing==3.3.3
 python-dateutil==2.9.0.post0
 python-string-utils==1.0.0
 pytz==2026.6
-PyYAML==6.0.3
+PyYAML==6.0.4
 requests==2.34.2
 requests-oauthlib==2.0.0
 retrying==1.4.2
