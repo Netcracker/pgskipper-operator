@@ -41,9 +41,10 @@ import (
 )
 
 const (
-	SlotTypePhysical   = "physical"
-	slotTypeUnknown    = "unknown"
-	slotRequestTimeout = time.Minute
+	DrPermanentSlotAnnotation = "netcracker.com/dr-permanent-slot"
+	SlotTypePhysical          = "physical"
+	slotTypeUnknown           = "unknown"
+	configRequestTimeout      = time.Minute
 )
 
 var (
@@ -52,7 +53,7 @@ var (
 	outputPluginMap      = map[string]string{
 		"pglogical": "pglogical_output",
 	}
-	slotRequestClient = &http.Client{Timeout: 15 * time.Second}
+	configRequestClient = &http.Client{Timeout: 15 * time.Second}
 )
 
 type ClusterResponse struct {
@@ -209,15 +210,16 @@ func ClearStandbyClusterConfigurationConfigMap(patroniUrl string) error {
 }
 
 func AddStandbyClusterConfigurationConfigMap(cr *patroniv1.PatroniCore, patroniUrl string) error {
-	logger.Info("Add standby cluster configuration in patroni config map")
-	standbyClusterParm := map[string]interface{}{
-		"standby_cluster": getStandbyClusterConfiguration(cr),
+	standby := cr.Spec.Patroni.StandbyCluster
+	return UpdateStandbyClusterConfiguration(cr, standby.Host, standby.Port, patroniUrl, false)
+}
+
+func UpdateStandbyClusterConfiguration(cr *patroniv1.PatroniCore, host string, port int, patroniUrl string, clearSlotName bool) error {
+	settings := GetStandbyClusterConfigurationWithHost(cr, host, port)
+	if clearSlotName {
+		settings["primary_slot_name"] = nil
 	}
-	if err := UpdatePatroniConfig(standbyClusterParm, patroniUrl); err != nil {
-		logger.Error("Failed to update patroni config with standby cluster configuration, exiting", zap.Error(err))
-		return err
-	}
-	return nil
+	return UpdatePatroniConfig(map[string]interface{}{"standby_cluster": settings}, patroniUrl)
 }
 
 func SetSslStatus(cr *patroniv1.PatroniCore, patroniUrl string) error {
@@ -348,12 +350,13 @@ func getStandbyClusterConfiguration(cr *patroniv1.PatroniCore) map[string]interf
 }
 
 func GetStandbyClusterConfigurationWithHost(cr *patroniv1.PatroniCore, host string, port int) map[string]interface{} {
-	standbyCluster := cr.Spec.Patroni.StandbyCluster
 	standbyClusterConfiguration := map[string]interface{}{
-		"host":                   standbyCluster.Host,
-		"port":                   standbyCluster.Port,
-		"primary_slot_name":      util.GetPatroniClusterName(cr.Spec.Patroni.ClusterName),
+		"host":                   host,
+		"port":                   port,
 		"create_replica_methods": []string{"basebackup"},
+	}
+	if IsDrPermanentSlotEnabled(cr) {
+		standbyClusterConfiguration["primary_slot_name"] = GetDrPermanentSlotName(cr)
 	}
 
 	if cr.Spec.PgBackRest != nil {
@@ -421,12 +424,12 @@ func GetDrPermanentSlotName(cr *patroniv1.PatroniCore) string {
 func GetPermanentSlot(slotName string, patroniUrl string) (bool, PermanentSlot, error) {
 	configUrl := patroniConfigUrl(patroniUrl)
 	var body []byte
-	err := wait.PollUntilContextTimeout(context.Background(), time.Second, slotRequestTimeout, true, func(ctx context.Context) (bool, error) {
+	err := wait.PollUntilContextTimeout(context.Background(), time.Second, configRequestTimeout, true, func(ctx context.Context) (bool, error) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, configUrl, nil)
 		if err != nil {
 			return false, err
 		}
-		resp, err := slotRequestClient.Do(req)
+		resp, err := configRequestClient.Do(req)
 		if err != nil {
 			logger.Warn("Cannot read Patroni config, retrying", zap.Error(err))
 			return false, nil
@@ -452,6 +455,9 @@ func GetPermanentSlot(slotName string, patroniUrl string) (bool, PermanentSlot, 
 	}
 	slots, ok := config["slots"].(map[string]interface{})
 	if !ok {
+		if config["slots"] != nil {
+			return false, PermanentSlot{}, fmt.Errorf("invalid slots in Patroni configuration")
+		}
 		return false, PermanentSlot{}, nil
 	}
 	value, found := slots[slotName]
@@ -466,8 +472,12 @@ func parsePermanentSlot(value interface{}) PermanentSlot {
 	case nil:
 		return PermanentSlot{Type: SlotTypePhysical}
 	case map[string]interface{}:
+		defaultType := SlotTypePhysical
+		if permanentSlotField(definition, "database", "") != "" && permanentSlotField(definition, "plugin", "") != "" {
+			defaultType = "logical"
+		}
 		return PermanentSlot{
-			Type:        permanentSlotField(definition, "type", SlotTypePhysical),
+			Type:        permanentSlotField(definition, "type", defaultType),
 			ClusterType: permanentSlotField(definition, "cluster_type", ""),
 		}
 	default:
@@ -508,7 +518,7 @@ func patchPatroniDynamicConfig(values map[string]interface{}, patroniUrl string)
 		return err
 	}
 	var lastErr error
-	pollErr := wait.PollUntilContextTimeout(context.Background(), time.Second, slotRequestTimeout, true,
+	pollErr := wait.PollUntilContextTimeout(context.Background(), time.Second, configRequestTimeout, true,
 		func(ctx context.Context) (bool, error) {
 			req, err := http.NewRequestWithContext(ctx, http.MethodPatch, patroniConfigUrl(patroniUrl),
 				bytes.NewReader(payload))
@@ -517,7 +527,7 @@ func patchPatroniDynamicConfig(values map[string]interface{}, patroniUrl string)
 			}
 			req.Header.Set("Content-Type", "application/json")
 			AddPatroniBasicAuth(req)
-			resp, err := slotRequestClient.Do(req)
+			resp, err := configRequestClient.Do(req)
 			if err != nil {
 				lastErr = err
 				logger.Warn("Cannot patch Patroni config, retrying", zap.Error(err))
@@ -634,27 +644,8 @@ func getPgHba(newHba []string) []string {
 }
 
 func UpdatePatroniConfig(values map[string]interface{}, patroniUrl string) error {
-	logger.Info("Will try to update PostgreSQL parameters via Patroni REST API")
-	logger.Info(fmt.Sprintf("Patch body: %s", values))
-
-	jsonValue, _ := json.Marshal(values)
-	client := &http.Client{}
-	if retryError := wait.PollUntilContextTimeout(context.Background(), time.Second, 1*time.Minute, true, func(ctx context.Context) (done bool, err error) {
-		req, err := http.NewRequest(http.MethodPatch, patroniUrl+"config", bytes.NewBuffer(jsonValue))
-		if err != nil {
-			logger.Error("Cannot prepare request for updating patroni", zap.Error(err))
-			return false, nil
-		}
-		AddPatroniBasicAuth(req)
-		resp, err := client.Do(req)
-		if err != nil {
-			logger.Error(fmt.Sprintf("Failed to patch postgresql params via patroni, %v, Retrying", resp), zap.Error(err))
-			return false, nil
-		}
-		return true, nil
-	}); retryError != nil {
-		logger.Error("Number of retries exceeded, giving up", zap.Error(retryError))
-		return retryError
+	if err := patchPatroniDynamicConfig(values, patroniUrl); err != nil {
+		return err
 	}
 
 	patroniHosts, err := getPatroniHosts(patroniUrl)
