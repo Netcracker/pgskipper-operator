@@ -2,7 +2,8 @@ name: pgskipper-operator
 version: 1.0.0
 description: APM project for PostgreSQL operator
 dependencies:
-  apm: []
+  apm:
+    - Netcracker/platform-ci-toolkit/agent-packages/openspec
   mcp: []
 includes: auto
 scripts: {}
