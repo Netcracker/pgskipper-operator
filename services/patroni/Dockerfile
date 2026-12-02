@@ -21,9 +21,6 @@ ENV POD_IDENTITY="node1" \
     EDITOR=/usr/bin/vi \
     PATH="/usr/lib/postgresql/$PG_VERSION/bin/:${PATH}"
 
-# Official CentOS repos contain libprotobuf-c 1.0.2, but decoderbufs require 1.1+, thus,
-# we craft a custom build of protobuf-c and publish it at this repo.
-# Remove this line after moving to the next CentOS releases.
 COPY scripts/archive_wal.sh /opt/scripts/archive_wal.sh
 COPY ./scripts/pip.conf /root/.pip/pip.conf
 COPY ./scripts/postgresql.conf /tmp/postgresql.conf
@@ -91,6 +88,7 @@ RUN apt-get --no-install-recommends install -y \
 
 ARG DEBIAN_FRONTEND=noninteractive
 # PostgreSQL 9.6 (jammy-pgdg): core + pgaudit only.
+# libprotobuf-c1 supplies libprotobuf-c.so.1 for the EL7 decoderbufs RPM (needs protobuf-c 1.1+).
 # Skipped for 9.6 (not published on jammy for this major): hypopg, powa, orafce, cron,
 # repack, pg-stat-kcache, pg-qualstats, set-user, postgis, pg-wait-sampling,
 # pg-track-settings, pg-hint-plan, pgnodemx, decoderbufs, pglogical, pgvector,
@@ -99,7 +97,7 @@ RUN set -eux; \
     apt-get update; \
     CORE_PKGS="postgresql-${PG_VERSION} postgresql-contrib-${PG_VERSION} postgresql-server-dev-${PG_VERSION} postgresql-plpython3-${PG_VERSION} hostname gettext jq vim"; \
     if python3 -c "import sys; sys.exit(0 if float('${PG_VERSION}') < 10 else 1)"; then \
-        EXT_PKGS="postgresql-${PG_VERSION}-pgaudit"; \
+        EXT_PKGS="postgresql-${PG_VERSION}-pgaudit libprotobuf-c1"; \
     else \
         EXT_PKGS="postgresql-${PG_VERSION}-hypopg postgresql-${PG_VERSION}-powa postgresql-${PG_VERSION}-orafce \
             postgresql-${PG_VERSION}-cron postgresql-${PG_VERSION}-repack postgresql-${PG_VERSION}-pgaudit \
