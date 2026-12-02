@@ -384,7 +384,27 @@ func UpdatePreloadLibraries(cr *qubershipv1.PatroniCore, preloadLibraries []stri
 			cr.Spec.Patroni.PostgreSQLParams[i] = splittedParam[0] + ": " + splittedParam[1]
 		}
 	}
-	//helper.UpdatePostgresService()
+}
+
+func RemovePreloadLibrary(cr *qubershipv1.PatroniCore, library string) {
+	logger.Info(fmt.Sprintf("Removing shared preload library %s from config", library))
+	for i, param := range cr.Spec.Patroni.PostgreSQLParams {
+		param = strings.Replace(param, "=", ":", 1)
+		splittedParam := strings.Split(param, ":")
+		splittedParam[0] = strings.TrimSpace(splittedParam[0])
+		if splittedParam[0] == "shared_preload_libraries" {
+			splittedParam[1] = strings.TrimSpace(splittedParam[1])
+			libs := strings.Split(splittedParam[1], ",")
+			var filtered []string
+			for _, l := range libs {
+				l = strings.TrimSpace(l)
+				if l != library {
+					filtered = append(filtered, l)
+				}
+			}
+			cr.Spec.Patroni.PostgreSQLParams[i] = splittedParam[0] + ": " + strings.Join(filtered, ", ")
+		}
+	}
 }
 
 // Execute a command in a Patroni pod's specific container
@@ -656,6 +676,20 @@ func (ph *PatroniHelper) StoreDataToCM(key string, value string) {
 	if _, err := ph.CreateOrUpdateConfigMap(deploymentInfoCM); err != nil {
 		logger.Error("Failed to create or update config map deployment-info", zap.Error(err))
 	}
+}
+
+func ExtractPGVersionFromImage(dockerImage string) string {
+	if dockerImage == "" {
+		return ""
+	}
+
+	parts := strings.Split(dockerImage, "-")
+	for _, part := range parts {
+		if version, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && version >= 10 && version <= 100 {
+			return strings.TrimSpace(part)
+		}
+	}
+	return ""
 }
 
 func (ph *PatroniHelper) GetPGVersion(podName string) string {

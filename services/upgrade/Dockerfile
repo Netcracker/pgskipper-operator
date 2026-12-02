@@ -63,6 +63,21 @@ RUN apt-get install -y alien
 
 RUN apt-get install -y protobuf-compiler
 
+# Build decoderbufs for PG19 from source (pgdg does not publish it for PG19 yet)
+ARG DECODERBUFS_COMMIT=b72f7c96f9df58176843d0ca5bf8d63857ef299f
+RUN set -eux; \
+    apt-get update; \
+    apt-get --no-install-recommends install -y libprotobuf-c1 libprotobuf-c-dev pkg-config git make gcc ca-certificates; \
+    git clone https://github.com/debezium/postgres-decoderbufs.git /tmp/decoderbufs; \
+    cd /tmp/decoderbufs; \
+    git checkout "$DECODERBUFS_COMMIT"; \
+    make PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config; \
+    make PG_CONFIG=/usr/lib/postgresql/19/bin/pg_config install; \
+    cd /; \
+    rm -rf /tmp/decoderbufs; \
+    apt-get purge -y --auto-remove libprotobuf-c-dev pkg-config git make gcc; \
+    rm -rf /var/lib/apt/lists/*
+
 WORKDIR /tmp
 
 COPY ./docker/start.sh /start.sh

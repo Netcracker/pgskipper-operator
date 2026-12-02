@@ -38,11 +38,10 @@ const (
 )
 
 var (
-	logger               = util.GetLogger()
-	queryExporterLabels  = map[string]string{"name": "query-exporter", "app": "query-exporter"}
-	preloadLibraries     = []string{"pg_stat_statements", "pgsentinel", "pg_stat_kcache", "pg_wait_sampling", "pgnodemx"}
-	preloadLibrariesPG19 = []string{"pg_stat_statements", "pgsentinel", "pg_stat_kcache", "pg_wait_sampling"}
-	exporterExtensions   = []string{"pg_stat_statements", "pgsentinel", "pg_wait_sampling", "pg_buffercache", "pg_stat_kcache"}
+	logger              = util.GetLogger()
+	queryExporterLabels = map[string]string{"name": "query-exporter", "app": "query-exporter"}
+	preloadLibraries    = []string{"pg_stat_statements", "pgsentinel", "pg_stat_kcache", "pg_wait_sampling", "pgnodemx"}
+	exporterExtensions  = []string{"pg_stat_statements", "pgsentinel", "pg_wait_sampling", "pg_buffercache", "pg_stat_kcache"}
 
 	expSec = "query-exporter-user-credentials"
 )
@@ -185,13 +184,19 @@ func getEnvVariables(spec v1.QueryExporter) []corev1.EnvVar {
 }
 
 func UpdatePreloadLibraries(cr *patroniv1.PatroniCore, pgVersion string) {
-
-	libraries := preloadLibraries
 	majorVersion, err := strconv.ParseInt(pgVersion, 10, 64)
-	if err == nil && majorVersion >= 19 {
-		libraries = preloadLibrariesPG19
+	if err != nil {
+		logger.Warn("Cannot determine PostgreSQL version; skipping preload library update")
+		return
 	}
-	helper.UpdatePreloadLibraries(cr, libraries)
+	includePgnodemx := err == nil && majorVersion < 19
+
+	if !includePgnodemx {
+		logger.Warn("PostgreSQL version unavailable or >= 19; removing pgnodemx from preload libraries")
+		helper.RemovePreloadLibrary(cr, "pgnodemx")
+	}
+
+	helper.UpdatePreloadLibraries(cr, getPreloadLibraries(includePgnodemx))
 }
 
 func GetService() *corev1.Service {
@@ -265,4 +270,17 @@ func getExporterCreds() (QueryExporterCreds, error) {
 	username := pgClient.EscapeString(string(foundSecret.Data["username"]))
 	password := pgClient.EscapeString(string(foundSecret.Data["password"]))
 	return QueryExporterCreds{username: username, password: password}, nil
+}
+
+func getPreloadLibraries(includePgnodemx bool) []string {
+	libraries := make([]string, 0, len(preloadLibraries))
+
+	for _, library := range preloadLibraries {
+		if library == "pgnodemx" && !includePgnodemx {
+			continue
+		}
+		libraries = append(libraries, library)
+	}
+
+	return libraries
 }
