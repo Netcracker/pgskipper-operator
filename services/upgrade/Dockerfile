@@ -59,9 +59,9 @@ RUN localedef -i en_US -f UTF-8 en_US.UTF-8 && \
     localedef -i es_PE -f UTF-8 es_PE.UTF-8 && \
     localedef -i es_ES -f UTF-8 es_ES.UTF-8
 # Migrate .rpm to .deb
-RUN apt-get install -y alien
+RUN apt-get update && apt-get install -y alien
 
-RUN apt-get install -y protobuf-compiler
+RUN apt-get update && apt-get install -y protobuf-compiler
 
 # Build decoderbufs for PG19 from source (pgdg does not publish it for PG19 yet)
 ARG DECODERBUFS_COMMIT=b72f7c96f9df58176843d0ca5bf8d63857ef299f
