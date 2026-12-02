@@ -343,7 +343,14 @@ func (r *PatroniReconciler) Reconcile() error {
 	}
 
 	if pgVersion == "" {
-		logger.Warn("Cannot determine PostgreSQL version from configured image")
+		logger.Warn("Cannot determine PostgreSQL version from configured image; trying master pod")
+		masterPods, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
+		if err == nil && len(masterPods.Items) > 0 {
+			pgVersion = r.helper.GetPGVersion(masterPods.Items[0].Name)
+			if pgVersion != "" {
+				logger.Info(fmt.Sprintf("Detected PostgreSQL version from master pod: %s", pgVersion))
+			}
+		}
 	}
 
 	queryexporter.UpdatePreloadLibraries(cr, pgVersion)
