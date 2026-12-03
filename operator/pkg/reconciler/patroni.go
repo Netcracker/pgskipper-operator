@@ -335,19 +335,24 @@ func (r *PatroniReconciler) Reconcile() error {
 		powa.UpdatePgSettings(cr)
 		powa.UpdatePreloadLibraries(cr)
 	}
-	masterPods, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
-	if err != nil || len(masterPods.Items) == 0 {
-		logger.Warn("Cannot determine PostgreSQL version for useSlots companion settings; skipping")
 
-	}
 	var pgVersion string
-	if err != nil || len(masterPods.Items) == 0 {
-		logger.Warn("Cannot determine PostgreSQL version for useSlots companion settings; using default output plugins")
-	} else {
-		pgVersion = r.helper.GetPGVersion(masterPods.Items[0].Name)
+
+	if cr.Spec != nil && cr.Spec.Patroni != nil {
+		pgVersion = helper.ExtractPGVersionFromImage(cr.Spec.Patroni.DockerImage)
 	}
 
-	// We decide to update preload libraries for exporter by default. In case of supplementary service separation
+	if pgVersion == "" {
+		logger.Warn("Cannot determine PostgreSQL version from configured image; trying master pod")
+		masterPods, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
+		if err == nil && len(masterPods.Items) > 0 {
+			pgVersion = r.helper.GetPGVersion(masterPods.Items[0].Name)
+			if pgVersion != "" {
+				logger.Info(fmt.Sprintf("Detected PostgreSQL version from master pod: %s", pgVersion))
+			}
+		}
+	}
+
 	queryexporter.UpdatePreloadLibraries(cr, pgVersion)
 
 	// Validate and apply additional settings for use slots

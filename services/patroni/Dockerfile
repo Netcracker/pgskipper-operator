@@ -108,7 +108,7 @@ RUN set -eux; \
         postgresql-${PG_VERSION}-pgvector \
         hostname gettext jq vim \
     "; \
-    if [ "$PG_VERSION" -eq 19 ]; then \
+    if [ "$PG_VERSION" -ge 19 ]; then \
         version_specific_packages=" \
             postgresql-19-postgis-3 \
         "; \
@@ -127,7 +127,7 @@ RUN set -eux; \
 
 ARG DECODERBUFS_COMMIT=b72f7c96f9df58176843d0ca5bf8d63857ef299f
 RUN set -eux; \
-    if [ "$PG_VERSION" -eq 19 ]; then \
+    if [ "$PG_VERSION" -ge 19 ]; then \
         apt-get update; \
         apt-get --no-install-recommends install -y libprotobuf-c1 libprotobuf-c-dev pkg-config git make gcc ca-certificates; \
         git clone https://github.com/debezium/postgres-decoderbufs.git /tmp/decoderbufs; \
@@ -162,7 +162,11 @@ RUN wget https://github.com/zubkov-andrei/pg_profile/releases/download/4.8/pg_pr
 RUN apt-get update && apt-get install -y git make gcc && \
     git clone https://github.com/pgsentinel/pgsentinel.git && \
     cd pgsentinel && \
-    git checkout v1.5.2 && \
+    if [ "$PG_VERSION" -ge 19 ]; then \
+        git checkout v1.5.2; \
+    else \
+        git checkout 0218c2147daab0d2dbbf08433cb480163d321839; \
+    fi && \
     cd src && make install && \
     cd ../.. && \
     if [ "$PG_VERSION" -lt 18 ]; then \
