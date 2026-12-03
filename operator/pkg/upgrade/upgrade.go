@@ -27,6 +27,7 @@ import (
 	pgClient "github.com/Netcracker/pgskipper-operator/pkg/client"
 	"github.com/Netcracker/pgskipper-operator/pkg/deployment"
 	"github.com/Netcracker/pgskipper-operator/pkg/helper"
+	"github.com/Netcracker/pgskipper-operator/pkg/patroni"
 	opUtil "github.com/Netcracker/pgskipper-operator/pkg/util"
 	"go.uber.org/zap"
 	"gopkg.in/yaml.v2"
@@ -48,6 +49,7 @@ var (
 	//noConnectionDatabases = []string{"template0", "template1"}
 
 	upgradePodOperationTimeout = 240 * time.Minute
+	patroniHealthyTimeout      = 1 * time.Minute
 )
 
 func Init(client client.Client) *Upgrade {
@@ -383,19 +385,27 @@ func (u *Upgrade) ProceedUpgrade(cr *v1.PatroniCore, cluster *v1.PatroniClusterS
 		return err
 	}
 
-	// Drop unsupported extensions for PG19+ upgrades BEFORE check (pgnodemx, pg-failover-slots)
 	pgVersion := helper.ExtractPGVersionFromImage(cr.Spec.Patroni.DockerImage)
 	if pgVersion != "" {
 		majorVersion, err := strconv.ParseInt(pgVersion, 10, 64)
 		if err == nil && majorVersion >= 19 {
-			if err := u.dropUnsupportedExtensionsForPG19(cluster.PgHost); err != nil {
-				logger.Warn("Failed to drop unsupported extensions; continuing upgrade", zap.Error(err))
+			if err := u.prepareConfigForPG19(cr, cluster, masterPodName); err != nil {
+				logger.Error("Failed to prepare PostgreSQL configuration for PG19 upgrade, failing major upgrade", zap.Error(err))
+				return err
 			}
 		}
 	}
 
-	config, _ := u.helper.GetPatroniClusterConfig(cluster.PatroniUrl)
-	if !u.helper.IsPatroniClusterHealthy(config) {
+	healthy := false
+	_ = wait.PollUntilContextTimeout(context.Background(), 10*time.Second, patroniHealthyTimeout, true, func(ctx context.Context) (bool, error) {
+		config, _ := u.helper.GetPatroniClusterConfig(cluster.PatroniUrl)
+		healthy = u.helper.IsPatroniClusterHealthy(config)
+		if !healthy {
+			logger.Info("Cluster not healthy yet, retrying")
+		}
+		return healthy, nil
+	})
+	if !healthy {
 		return errors.New("patroni cluster is not healthy enough for upgrade procedure. Exiting")
 	}
 
@@ -809,18 +819,30 @@ func (u *Upgrade) CheckPVCSizeBeforeUpgrade(masterPodName string, namespace stri
 	return nil
 }
 
-func (u *Upgrade) dropUnsupportedExtensionsForPG19(pgHost string) error {
-	logger.Info("Dropping extensions unsupported on PostgreSQL 19: pgnodemx, pg_failover_slots")
+func (u *Upgrade) prepareConfigForPG19(cr *v1.PatroniCore, cluster *v1.PatroniClusterSettings, masterPodName string) error {
+	return u.removeUnsupportedPreloadLibrariesForPG19(cr, cluster)
+}
 
-	client := pgClient.GetPostgresClient(pgHost)
-	extensionsToDrop := []string{"pgnodemx", "pg_failover_slots"}
+func (u *Upgrade) removeUnsupportedPreloadLibrariesForPG19(cr *v1.PatroniCore, cluster *v1.PatroniClusterSettings) error {
+	logger.Info("Removing pgnodemx and pg_failover_slots from shared_preload_libraries for PostgreSQL 19")
 
-	for _, ext := range extensionsToDrop {
-		query := fmt.Sprintf("DROP EXTENSION IF EXISTS %s CASCADE", ext)
-		if err := client.Execute(query); err != nil {
-			logger.Warn(fmt.Sprintf("Failed to drop extension %s", ext), zap.Error(err))
-		} else {
-			logger.Info(fmt.Sprintf("Dropped extension %s", ext))
+	helper.RemovePreloadLibrary(cr, "pgnodemx")
+	helper.RemovePreloadLibrary(cr, "pg_failover_slots")
+
+	if err := patroni.UpdatePostgreSQLParams(cr.Spec.Patroni, cluster.PatroniUrl); err != nil {
+		logger.Error("Failed to update PostgreSQL params without unsupported preload libraries", zap.Error(err))
+		return err
+	}
+
+	for _, param := range cr.Spec.Patroni.PostgreSQLParams {
+		normalized := strings.Replace(param, "=", ":", 1)
+		parts := strings.SplitN(normalized, ":", 2)
+		if strings.TrimSpace(parts[0]) == "shared_preload_libraries" && len(parts) > 1 {
+			if strings.TrimSpace(strings.Join(strings.FieldsFunc(parts[1], func(r rune) bool {
+				return r == ',' || r == ' '
+			}), "")) == "" {
+				return errors.New("shared_preload_libraries is empty after removing pgnodemx, please configure at least one library supported by PostgreSQL 19")
+			}
 		}
 	}
 

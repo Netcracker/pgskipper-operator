@@ -390,15 +390,15 @@ func RemovePreloadLibrary(cr *qubershipv1.PatroniCore, library string) {
 	logger.Info(fmt.Sprintf("Removing shared preload library %s from config", library))
 	for i, param := range cr.Spec.Patroni.PostgreSQLParams {
 		param = strings.Replace(param, "=", ":", 1)
-		splittedParam := strings.Split(param, ":")
+		splittedParam := strings.SplitN(param, ":", 2)
 		splittedParam[0] = strings.TrimSpace(splittedParam[0])
-		if splittedParam[0] == "shared_preload_libraries" {
+		if splittedParam[0] == "shared_preload_libraries" && len(splittedParam) > 1 {
 			splittedParam[1] = strings.TrimSpace(splittedParam[1])
 			libs := strings.Split(splittedParam[1], ",")
 			var filtered []string
 			for _, l := range libs {
 				l = strings.TrimSpace(l)
-				if l != library {
+				if l != library && l != library+".so" && l != "" {
 					filtered = append(filtered, l)
 				}
 			}
