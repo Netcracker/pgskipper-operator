@@ -60,14 +60,14 @@ RUN apt-get --no-install-recommends install -y \
     ninja-build \
     pkg-config && \
     cd /tmp && \
-    wget https://github.com/pgbackrest/pgbackrest/archive/release/${PGBACKREST_VERSION}.tar.gz && \
-    tar -xzf ${PGBACKREST_VERSION}.tar.gz && \
-    cd pgbackrest-release-${PGBACKREST_VERSION} && \
+    wget https://github.com/pgbackrest/pgbackrest/releases/download/release/${PGBACKREST_VERSION}/pgbackrest-${PGBACKREST_VERSION}.tar.gz && \
+    tar -xzf pgbackrest-${PGBACKREST_VERSION}.tar.gz && \
+    cd pgbackrest-${PGBACKREST_VERSION} && \
     meson setup build && \
     ninja -C build && \
     ninja -C build install && \
     cd / && \
-    rm -rf /tmp/pgbackrest-release-${PGBACKREST_VERSION} /tmp/${PGBACKREST_VERSION}.tar.gz && \
+    rm -rf /tmp/pgbackrest-${PGBACKREST_VERSION} /tmp/pgbackrest-${PGBACKREST_VERSION}.tar.gz && \
     apt-get purge -y --auto-remove \
     build-essential \
     libssl-dev \
