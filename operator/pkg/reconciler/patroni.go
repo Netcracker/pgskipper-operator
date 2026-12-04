@@ -77,6 +77,10 @@ func NewPatroniReconciler(cr *v1.PatroniCore, helper *helper.PatroniHelper, upgr
 
 func (r *PatroniReconciler) Reconcile() error {
 	cr := r.cr
+	removeDrSlot, err := r.helper.DrSlotRemovalRequested(cr)
+	if err != nil {
+		return err
+	}
 	patroniSpec := cr.Spec.Patroni
 	patroniConfigMap := deployment.ConfigMapForPatroni(r.cluster.ClusterName, r.cluster.PatroniCM, r.cluster.ConfigMapKey)
 
@@ -178,6 +182,10 @@ func (r *PatroniReconciler) Reconcile() error {
 		// Ensure services
 		err := r.processPatroniServices(cr, patroniSpec)
 		if err != nil {
+			return err
+		}
+		// Runs before the health checks below, which stop the reconcile on a degraded cluster.
+		if err := r.reconcileDrPermanentSlot(cr, removeDrSlot); err != nil {
 			return err
 		}
 
@@ -313,14 +321,24 @@ func (r *PatroniReconciler) Reconcile() error {
 		if err != nil {
 			return err
 		}
+		if err := r.reconcileDrPermanentSlot(cr, removeDrSlot); err != nil {
+			return err
+		}
 	}
 
 	if isStandbyClusterPresent {
-		if err := patroni.AddStandbyClusterConfigurationConfigMap(cr, r.cluster.PatroniUrl); err != nil {
+		standby := patroniSpec.StandbyCluster
+		if err := patroni.UpdateStandbyClusterConfiguration(cr, standby.Host, standby.Port, r.cluster.PatroniUrl, removeDrSlot); err != nil {
 			return err
 		}
 	} else {
 		if err := patroni.ClearStandbyClusterConfigurationConfigMap(r.cluster.PatroniUrl); err != nil {
+			return err
+		}
+	}
+
+	if removeDrSlot {
+		if err := r.helper.PatchPatroniCoreAnnotation(cr, patroni.DrPermanentSlotAnnotation, nil); err != nil {
 			return err
 		}
 	}
@@ -1115,6 +1133,87 @@ func (r *PatroniReconciler) performLocaleUpgrade(cr *v1.PatroniCore, localeVersi
 			return err
 		}
 		r.helper.StoreDataToCM("locale-version", newLocaleVersion)
+	}
+	return nil
+}
+
+func (r *PatroniReconciler) reconcileDrPermanentSlot(cr *v1.PatroniCore, removeDrSlot bool) error {
+	managedSlot := cr.Annotations[patroni.DrPermanentSlotAnnotation]
+	if managedSlot != "" && managedSlot != r.cluster.ClusterName {
+		return fmt.Errorf("recorded DR slot %q differs from the cluster name %q", managedSlot, r.cluster.ClusterName)
+	}
+
+	if !patroni.IsDrPermanentSlotEnabled(cr) {
+		if !removeDrSlot {
+			return nil
+		}
+		return r.removeManagedDrPermanentSlot(managedSlot)
+	}
+
+	if !cr.Spec.Patroni.UseSlots {
+		return fmt.Errorf("spec.patroni.drPermanentSlot requires spec.patroni.useSlots to be true")
+	}
+
+	slotName := patroni.GetDrPermanentSlotName(cr)
+
+	found, slot, err := patroni.GetPermanentSlot(slotName, r.cluster.PatroniUrl)
+	if err != nil {
+		return err
+	}
+	if found {
+		if err := validateDrPermanentSlot(slotName, slot); err != nil {
+			return err
+		}
+		if managedSlot == "" {
+			return fmt.Errorf("DR slot %q already exists outside operator management", slotName)
+		}
+		return nil
+	}
+
+	if managedSlot == "" {
+		exists, _, err := r.helper.GetReplicationSlotState(r.cluster.PgHost, slotName)
+		if err != nil {
+			return err
+		}
+		if exists {
+			return fmt.Errorf("DR slot %q already exists outside operator management", slotName)
+		}
+		if err := r.helper.PatchPatroniCoreAnnotation(cr, patroni.DrPermanentSlotAnnotation, &slotName); err != nil {
+			return err
+		}
+	}
+	return patroni.AddPermanentPhysicalSlot(slotName, r.cluster.PatroniUrl)
+}
+
+func (r *PatroniReconciler) removeManagedDrPermanentSlot(slotName string) error {
+	found, slot, err := patroni.GetPermanentSlot(slotName, r.cluster.PatroniUrl)
+	if err != nil {
+		return err
+	}
+	if found {
+		if err := validateDrPermanentSlot(slotName, slot); err != nil {
+			return fmt.Errorf("cannot remove DR slot: %w", err)
+		}
+		_, active, err := r.helper.GetReplicationSlotState(r.cluster.PgHost, slotName)
+		if err != nil {
+			return fmt.Errorf("cannot verify whether DR slot %q is active: %w", slotName, err)
+		}
+		if active {
+			return fmt.Errorf("cannot remove DR slot %q while it is in use", slotName)
+		}
+		if err := patroni.RemovePermanentSlot(slotName, r.cluster.PatroniUrl); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func validateDrPermanentSlot(slotName string, slot patroni.PermanentSlot) error {
+	if slot.Type != patroni.SlotTypePhysical {
+		return fmt.Errorf("permanent slot %q has type %q, expected physical", slotName, slot.Type)
+	}
+	if slot.ClusterType != "" {
+		return fmt.Errorf("permanent physical slot %q has a cluster_type restriction %q", slotName, slot.ClusterType)
 	}
 	return nil
 }
