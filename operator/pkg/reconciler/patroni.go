@@ -218,6 +218,12 @@ func (r *PatroniReconciler) Reconcile() error {
 		}
 
 		if _, err := r.helper.IsHealthyWithTimeoutDuringUpdate(3*time.Minute, r.cluster.PatroniUrl, r.cluster.PgHost, statefulCount); err == nil {
+			if !isStandbyClusterPresent {
+				logger.Info("Sync replicator password before Patroni pod rollout")
+				if err := r.helper.SyncReplicatorPassword(r.cluster.PgHost); err != nil {
+					return err
+				}
+			}
 
 			// check locale version, because different versions can affect postgres data
 			localeVersion := r.helper.EnsureLocaleVersion(masterPod.Items[0].Name)
@@ -323,12 +329,6 @@ func (r *PatroniReconciler) Reconcile() error {
 		if err := patroni.ClearStandbyClusterConfigurationConfigMap(r.cluster.PatroniUrl); err != nil {
 			return err
 		}
-	}
-	// Set replicator password from Secret
-	if isStandbyClusterPresent {
-		logger.Info("Standby detected; skipping replicator password sync")
-	} else if err := r.helper.SyncReplicatorPassword(r.cluster.PgHost); err != nil {
-		return err
 	}
 	// add necessary shared_preload_libraries and settings
 	if cr.Spec.Patroni.Powa.Install {
@@ -528,7 +528,7 @@ func (r *PatroniReconciler) processPatroniStatefulset(cr *v1.PatroniCore, deploy
 	}
 
 	// Add Secret Hash
-	err = manager.AddCredHashToPodTemplate(credentials.PostgresSecretNames, &patroniSfs.Spec.Template)
+	err = manager.AddCredHashToPodTemplate(credentials.PatroniSecretNames, &patroniSfs.Spec.Template)
 	if err != nil {
 		logger.Error(fmt.Sprintf("can't add secret HASH to annotations for %s", patroniSfs.Name), zap.Error(err))
 		return err
