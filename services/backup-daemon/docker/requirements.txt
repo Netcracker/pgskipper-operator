@@ -1,6 +1,6 @@
 aniso8601==10.0.1
 APScheduler==3.11.3
-boto3==1.44.12
+boto3==1.44.13
 cachetools==7.3.4
 certifi==2026.11.20
 chardet==7.7.0
