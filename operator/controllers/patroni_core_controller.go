@@ -482,6 +482,7 @@ func (pr *PatroniCoreReconciler) createTestsPods(cr *qubershipv1.PatroniCore) er
 			}
 		case "Failed":
 			{
+				pr.helper.LogPodOutput(integrationTestsPod, helper.TestsPodLogTailLines)
 				return &deployerrors.TestsError{Msg: "Tests pod ended with an error."}
 			}
 		case "Running":

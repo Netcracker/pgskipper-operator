@@ -50,6 +50,7 @@ import (
 const kubeSysAnnotations = "kubernetes.io"
 const customAnnotationsKey = "deployment.netcracker.com/custom-annotations"
 const pvcChangedByJobFromAnnotation = "pvc-changed-by-job-from"
+const TestsPodLogTailLines = int64(1000)
 
 var (
 	pythonServices        = []string{"postgres-backup-daemon"}
@@ -253,6 +254,35 @@ func (rm *ResourceManager) CreatePod(pod *corev1.Pod) error {
 		return err
 	}
 	return nil
+}
+
+func (rm *ResourceManager) GetPodLogs(pod *corev1.Pod, container string, tailLines int64) (string, error) {
+	opts := &corev1.PodLogOptions{Container: container}
+	if tailLines > 0 {
+		opts.TailLines = &tailLines
+	}
+	logs, err := rm.kubeClientSet.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, opts).DoRaw(context.TODO())
+	if err != nil {
+		return "", err
+	}
+	return string(logs), nil
+}
+
+// LogPodOutput writes the last tailLines lines of every container in the pod
+// to the operator log, one entry per line, so the output stays readable in JSON logs.
+func (rm *ResourceManager) LogPodOutput(pod *corev1.Pod, tailLines int64) {
+	for _, container := range pod.Spec.Containers {
+		logs, err := rm.GetPodLogs(pod, container.Name, tailLines)
+		if err != nil {
+			logger.Error(fmt.Sprintf("Cannot get logs of container %s in pod %s", container.Name, pod.Name), zap.Error(err))
+			continue
+		}
+		logger.Info(fmt.Sprintf("Start of logs of container %s in pod %s (last %d lines)", container.Name, pod.Name, tailLines))
+		for _, line := range strings.Split(strings.TrimRight(logs, "\n"), "\n") {
+			logger.Info(line, zap.String("pod", pod.Name), zap.String("container", container.Name))
+		}
+		logger.Info(fmt.Sprintf("End of logs of container %s in pod %s", container.Name, pod.Name))
+	}
 }
 
 func (rm *ResourceManager) UpdateService(service *corev1.Service) error {
