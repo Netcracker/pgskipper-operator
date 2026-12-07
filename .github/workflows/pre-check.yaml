@@ -61,3 +61,25 @@ jobs:
         env:
           GOTOOLCHAIN: local
         run: make verify
+
+  helm-verify:
+    name: Verify Helm Charts
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Load tool versions
+        run: cat .github/tool-versions.env >> "$GITHUB_ENV"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v${{ env.HELM_VERSION }}
+
+      - name: Print Helm version
+        run: helm version --short
+
+      - name: Run Helm verification
+        run: make verify-helm

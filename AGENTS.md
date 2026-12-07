@@ -56,8 +56,9 @@ modifying behavior. Core and Services are separate Helm releases.
 The root `Makefile` provides read-only formatting checks and verification:
 
 ```bash
-make modules  # List Go modules
-make verify   # Go fmt, vet, golangci-lint, Go tests, Python flake8
+make modules      # List Go modules
+make verify       # Go fmt, vet, golangci-lint, Go tests, Python flake8
+make verify-helm  # Helm lint, template rendering, values schema validation
 ```
 
 - After changing Go or Python source, run `make verify` from repository root.

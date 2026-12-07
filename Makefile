@@ -3,8 +3,10 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 GO_MODULES := $(sort $(patsubst %/go.mod,%,$(shell find $(ROOT)/operator $(ROOT)/services -name go.mod -not -path '*/vendor/*')))
 GOLANGCI_CONFIG := $(ROOT)/.github/linters/.golangci.yml
 FLAKE8_CONFIG := $(ROOT)/.github/linters/.flake8
+HELM_CHARTS := $(ROOT)/operator/charts/patroni-core \
+               $(ROOT)/operator/charts/patroni-services
 
-.PHONY: fmt vet lint test verify build modules
+.PHONY: fmt vet lint test verify build modules verify-helm
 
 modules:
 	@printf '%s\n' $(GO_MODULES)
@@ -60,6 +62,17 @@ build:
 		echo "==> Building: $$module"; \
 		(cd "$$module" && go build ./...); \
 	done
+
+verify-helm:
+	@command -v helm >/dev/null || { echo "helm is not installed"; exit 1; }
+	@set -e; \
+	for chart in $(HELM_CHARTS); do \
+		echo "==> Helm lint: $$chart"; \
+		helm lint "$$chart"; \
+		echo "==> Helm template: $$chart"; \
+		helm template "$$(basename "$$chart")" "$$chart" > /dev/null; \
+	done
+	@echo "==> All Helm verification checks passed!"
 
 
 verify: fmt vet lint test
