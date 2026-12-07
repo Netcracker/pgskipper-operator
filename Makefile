@@ -66,6 +66,7 @@ build:
 verify-helm:
 	@command -v helm >/dev/null || { echo "helm is not installed"; exit 1; }
 	@set -e; \
+	shopt -s nullglob; \
 	for chart in $(HELM_CHARTS); do \
 		echo "==> Checking values schema: $$chart"; \
 		test -f "$$chart/values.schema.json" || { \
@@ -76,6 +77,11 @@ verify-helm:
 		helm lint "$$chart"; \
 		echo "==> Helm template: $$chart"; \
 		helm template "$$(basename "$$chart")" "$$chart" > /dev/null; \
+		for profile in "$$chart"/values-profiles/values-*.yaml; do \
+			echo "==> Checking Helm values profile $$profile"; \
+			helm lint "$$chart" -f "$$profile"; \
+			helm template "$$(basename "$$chart")" "$$chart" -f "$$profile" > /dev/null; \
+		done; \
 	done
 	@echo "==> All Helm verification checks passed!"
 
