@@ -67,6 +67,11 @@ verify-helm:
 	@command -v helm >/dev/null || { echo "helm is not installed"; exit 1; }
 	@set -e; \
 	for chart in $(HELM_CHARTS); do \
+		echo "==> Checking values schema: $$chart"; \
+		test -f "$$chart/values.schema.json" || { \
+			echo "Missing values.schema.json in $$chart"; \
+			exit 1; \
+		}; \
 		echo "==> Helm lint: $$chart"; \
 		helm lint "$$chart"; \
 		echo "==> Helm template: $$chart"; \
