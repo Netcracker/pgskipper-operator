@@ -87,7 +87,7 @@ function handle_master_upgrade() {
 
     echo "[$(date +%Y-%m-%dT%H:%M:%S)] making chmod 750 to datadir"
 
-    chmod 750 "${MIGRATION_PATH}/tmp/pg"
+    chmod 750 "/var/lib/pgsql/data/${DATA_DIR}"
 
     SHARED_PRELOAD_LIBRARIES=$(grep "shared_preload_libraries" "/var/lib/pgsql/data/${DATA_DIR}/postgresql.conf")
 
