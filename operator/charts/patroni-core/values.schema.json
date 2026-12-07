@@ -699,6 +699,10 @@
         "dockerUpgradeImage": {
           "type": "string",
           "default": "ghcr.io/netcracker/pgskipper-docker-upgrade:main"
+        },
+        "useMigrationPvc": {
+          "type": "boolean",
+          "default": false
         }
       }
     },

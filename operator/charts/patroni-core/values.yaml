@@ -237,6 +237,7 @@ patroni:
     enabled: false
     #    initDbParams: "--encoding=UTF8 --data-checksums --lc-collate=C --lc-ctype=C"
     dockerUpgradeImage: ghcr.io/netcracker/pgskipper-docker-upgrade:main
+    useMigrationPvc: false
   securityContext: {}
     #    fsGroupChangePolicy: OnRootMismatch
     #  pgWalStorageAutoManage: false
