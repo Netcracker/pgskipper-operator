@@ -4,6 +4,7 @@ This section covers the upgrade process for the PostgreSQL service.
 * [Input Parameters](#input-parameters)
 * [Limitations](#limitations)
 * [Upgrade Process Under the Hood](#upgrade-process-under-the-hood)
+* [Migration PVC Mode](#migration-pvc-mode)
 * [Validation Procedures](#validation-procedures)
 * [Troubleshooting](#troubleshooting)
 * [Upgrade Postgres in Active Standby scheme](#upgrade-postgres-in-active-standby-scheme)
@@ -51,6 +52,20 @@ patroni:
 Also, you need to change `patroni.dockerImage` to an image with a new version that you expect in case of manual Helm deployment.
 It will automatically set if you are using manifest.
 
+Optional parameters are:
+
+```yaml
+patroni:
+  majorUpgrade:
+    initDbParams: "--encoding=UTF8 --data-checksums"
+    useMigrationPvc: false
+```
+
+| Parameter         | Default | Description                                                                                                                                |
+|-------------------|---------|--------------------------------------------------------------------------------------------------------------------------------------------|
+| `initDbParams`    | n/a     | Flags passed to [initdb](https://www.postgresql.org/docs/current/app-initdb.html) when the new data directory is created.                   |
+| `useMigrationPvc` | `false` | Runs the upgrade on a temporary migration PVC instead of upgrading in place. Read [Migration PVC mode](#migration-pvc-mode) before you turn it on. |
+
 
 # Limitations
 
@@ -68,7 +83,9 @@ In case with using `backupDaemon.walArchiving: true` upgrade process may be ends
 
 In fact, the upgrade procedure is performed using the standard `pg_upgrade` binary.  
 
-To reduce the upgrading time, the `--link` key is used. For more information, refer to the official Postgres documentation at [https://www.postgresql.org/docs/current/pgupgrade.html](https://www.postgresql.org/docs/current/pgupgrade.html).  
+By default, the upgrade happens in place on the Patroni data volume and the `--link` key is used, which keeps the upgrade time almost independent of the database size. For more information, refer to the official Postgres documentation at [https://www.postgresql.org/docs/current/pgupgrade.html](https://www.postgresql.org/docs/current/pgupgrade.html).
+
+Because `--link` needs free space on the same volume, the operator checks before the upgrade that the data directory size multiplied by two fits into `patroni.storage.size`. If it does not, the upgrade does not start. If you cannot grow the Patroni volume, see [Migration PVC mode](#migration-pvc-mode).
 
 To run the major upgrade, update `Custom Resource` in your namespace with parameters that are described in the [Input Parameters](#input-parameters) section in any convenient way.   
 
@@ -84,6 +101,43 @@ Only if the exit code was 0 and master pod `UP` and new patroni cluster was init
 
 For the last step, Postgres Operator adds `cleaner` `InitContainer` to the remaining Patroni follower pods, which deletes the old data files. So that followers can re-initialize data from the master.  
 
+
+# Migration PVC Mode
+
+```yaml
+patroni:
+  majorUpgrade:
+    useMigrationPvc: true
+```
+
+With `useMigrationPvc: true`, the upgrade pod writes the new data directory to a temporary volume instead of the Patroni data volume. The Patroni volume then needs no free space for the upgrade, and the old data directory stays untouched until `pg_upgrade` succeeds.
+
+The price is downtime: the data is copied twice, and both copies happen while PostgreSQL is down.
+
+## How the Procedure Changes
+
+1. The operator creates a PVC named `<patroni-cluster-name>-upgrade-migration` with the storage class and the size taken from `patroni.storage`, and mounts it into the upgrade pod at `/var/lib/pgsql/tmp_data`.
+2. The upgrade pod deletes everything it finds on that volume, then checks that the current data directory fits into it. The check compares the data directory size against `patroni.storage.size`, so do not share the volume with anything else.
+3. `pg_upgrade` runs in copy mode, without `--link`. Every relation file is copied from the Patroni volume to the migration volume. This is the first full copy.
+4. After `pg_upgrade` reports success, the old data directory is deleted and the new one is copied back from the migration volume to the Patroni volume. This is the second full copy.
+5. Once the new leader is up, the operator deletes the migration PVC. A failed upgrade leaves the PVC in place; the next attempt wipes and reuses it.
+
+## When Not to Use It
+
+The two copies make the downtime grow linearly with the database size. As a rough estimate, divide the data directory size by the slower of the two volumes' throughput, then double it. For a 500 GB data directory on storage that sustains 100 MB/s, each pass takes around 85 minutes, so expect close to three hours of downtime plus the `pg_upgrade` run itself.
+
+Keep `useMigrationPvc: false` if:
+
+* The database is large and the maintenance window is short. In-place `--link` upgrades normally finish in minutes regardless of size.
+* The Patroni volume can be grown to twice the data directory size, which is cheaper than paying for the copies.
+* `patroni.storage.type` is not `provisioned`. The operator fails the upgrade in this case, because it cannot create the migration PVC itself.
+
+Turn it on if:
+
+* The Patroni volume cannot be grown, and the in-place space precheck fails.
+* The database is small enough that the copies take an acceptable time, and you want the old data directory kept intact as a fallback during the upgrade.
+
+In both modes, take a full backup before you start. A preserved old data directory is not a substitute for one.
 
 # Validation Procedures
 
