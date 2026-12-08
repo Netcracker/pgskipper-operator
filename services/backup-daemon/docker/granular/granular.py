@@ -1524,7 +1524,6 @@ class NewRestore(flask_restful.Resource):
         restore_roles = True
         single_transaction = True
 
-        # Start worker (same as old)
         if not dry_run:
             worker = pg_restore.PostgreSQLRestoreWorker(
                 requested,
@@ -1543,7 +1542,6 @@ class NewRestore(flask_restful.Resource):
                 blob_path,
                 use_s3_alias=True,
             )
-            worker.start()
 
         try:
             import datetime
@@ -1619,6 +1617,10 @@ class NewRestore(flask_restful.Resource):
                 self.log.exception("Failed to persist initial restore status for %s", tracking_id)
         except Exception:
             self.log.debug("Skipping initial restore status persist for %s", tracking_id)
+
+        if not dry_run:
+            # Finish the initial status write before the worker updates and uploads the same file.
+            worker.start()
 
         return enriched, http.client.OK
 

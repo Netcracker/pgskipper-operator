@@ -144,9 +144,9 @@ func NewIntegrationTestsPod(cr *v1.PatroniServices, cluster *patroniv1.PatroniCl
 	if testsSpec.AtpReport == nil || !testsSpec.AtpReport.Enabled {
 		setDirectRobotArgs(&pod.Spec.Containers[0], testsTags)
 	}
-	pod.Spec.Containers[0].Env = appendAtpEnvVarsServices(
-		pod.Spec.Containers[0].Env,
-		testsSpec,
+	appendAtpConfig(
+		pod,
+		atpConfigFromServices(testsSpec),
 		fmt.Sprintf("%s-atp-storage-secret", cr.Name),
 	)
 	if cr.Spec.ExternalDataBase == nil {
@@ -276,9 +276,9 @@ func NewCoreIntegrationTests(cr *patroniv1.PatroniCore, cluster *patroniv1.Patro
 	if testsSpec.AtpReport == nil || !testsSpec.AtpReport.Enabled {
 		setDirectRobotArgs(&pod.Spec.Containers[0], testsTags)
 	}
-	pod.Spec.Containers[0].Env = appendAtpEnvVarsCore(
-		pod.Spec.Containers[0].Env,
-		testsSpec,
+	appendAtpConfig(
+		pod,
+		atpConfigFromCore(testsSpec),
 		fmt.Sprintf("%s-atp-storage-secret", cr.Name),
 	)
 	appendPatroniRestApiTestCredentials(pod)
@@ -318,126 +318,99 @@ func appendPatroniRestApiTestCredentials(pod *corev1.Pod) {
 	)
 }
 
-func appendAtpEnvVarsServices(env []corev1.EnvVar, tests *v1.IntegrationTests, secretName string) []corev1.EnvVar {
-	if tests == nil {
-		return env
-	}
+const (
+	atpSecretsVolumeName = "atp-storage-credentials"
+	// AtpSecretsMountPath is where the ATP storage credentials are mounted as files. The integration tests base
+	// image reads ATP_STORAGE_USERNAME and ATP_STORAGE_PASSWORD from INTEGRATION_TESTS_SECRETS_DIR.
+	AtpSecretsMountPath = util.SecretsBasePath + atpSecretsVolumeName
+)
 
-	if tests.EnvironmentName != "" {
-		env = append(env, corev1.EnvVar{Name: "ENVIRONMENT_NAME", Value: tests.EnvironmentName})
-	}
-
-	if tests.AtpStorage != nil && tests.AtpStorage.Provider != "" {
-		env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_PROVIDER", Value: tests.AtpStorage.Provider})
-
-		if tests.AtpStorage.Region != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_REGION", Value: tests.AtpStorage.Region})
-		}
-		if tests.AtpStorage.ServerUrl != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_SERVER_URL", Value: tests.AtpStorage.ServerUrl})
-		}
-		if tests.AtpStorage.ServerUiUrl != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_SERVER_UI_URL", Value: tests.AtpStorage.ServerUiUrl})
-		}
-		if tests.AtpStorage.Bucket != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_BUCKET", Value: tests.AtpStorage.Bucket})
-		}
-	}
-
-	atpReportEnabled := false
-	if tests.AtpReport != nil {
-		atpReportEnabled = tests.AtpReport.Enabled
-	}
-	env = append(env, corev1.EnvVar{Name: "ATP_REPORT_ENABLED", Value: strconv.FormatBool(atpReportEnabled)})
-
-	if atpReportEnabled {
-		env = append(env,
-			corev1.EnvVar{
-				Name: "ATP_STORAGE_USERNAME",
-				ValueFrom: &corev1.EnvVarSource{
-					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-						Key:                  "atp-storage-username",
-					},
-				},
-			},
-			corev1.EnvVar{
-				Name: "ATP_STORAGE_PASSWORD",
-				ValueFrom: &corev1.EnvVarSource{
-					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-						Key:                  "atp-storage-password",
-					},
-				},
-			},
-		)
-	}
-
-	if tests.AtpReportViewUiUrl != "" {
-		env = append(env, corev1.EnvVar{Name: "ATP_REPORT_VIEW_UI_URL", Value: tests.AtpReportViewUiUrl})
-	}
-
-	return env
+// atpTestsConfig holds the ATP report settings shared by the PatroniCore and PatroniServices integration tests.
+type atpTestsConfig struct {
+	EnvironmentName    string
+	Storage            *patroniv1.AtpStorage
+	ReportEnabled      bool
+	AtpReportViewUiUrl string
 }
 
-func appendAtpEnvVarsCore(env []corev1.EnvVar, tests *patroniv1.IntegrationTests, secretName string) []corev1.EnvVar {
+func atpConfigFromServices(tests *v1.IntegrationTests) *atpTestsConfig {
 	if tests == nil {
-		return env
+		return nil
+	}
+	return &atpTestsConfig{
+		EnvironmentName:    tests.EnvironmentName,
+		Storage:            (*patroniv1.AtpStorage)(tests.AtpStorage),
+		ReportEnabled:      tests.AtpReport != nil && tests.AtpReport.Enabled,
+		AtpReportViewUiUrl: tests.AtpReportViewUiUrl,
+	}
+}
+
+func atpConfigFromCore(tests *patroniv1.IntegrationTests) *atpTestsConfig {
+	if tests == nil {
+		return nil
+	}
+	return &atpTestsConfig{
+		EnvironmentName:    tests.EnvironmentName,
+		Storage:            tests.AtpStorage,
+		ReportEnabled:      tests.AtpReport != nil && tests.AtpReport.Enabled,
+		AtpReportViewUiUrl: tests.AtpReportViewUiUrl,
+	}
+}
+
+// appendAtpConfig adds the ATP report settings to the first container of the tests pod. The storage credentials
+// are mounted as files from secretName instead of secretKeyRef environment variables, as required by the
+// container hardening check (CH12).
+func appendAtpConfig(pod *corev1.Pod, cfg *atpTestsConfig, secretName string) {
+	if cfg == nil {
+		return
+	}
+	container := &pod.Spec.Containers[0]
+
+	if cfg.EnvironmentName != "" {
+		container.Env = append(container.Env, corev1.EnvVar{Name: "ENVIRONMENT_NAME", Value: cfg.EnvironmentName})
 	}
 
-	if tests.EnvironmentName != "" {
-		env = append(env, corev1.EnvVar{Name: "ENVIRONMENT_NAME", Value: tests.EnvironmentName})
-	}
+	if cfg.Storage != nil && cfg.Storage.Provider != "" {
+		container.Env = append(container.Env, corev1.EnvVar{Name: "ATP_STORAGE_PROVIDER", Value: cfg.Storage.Provider})
 
-	if tests.AtpStorage != nil && tests.AtpStorage.Provider != "" {
-		env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_PROVIDER", Value: tests.AtpStorage.Provider})
-
-		if tests.AtpStorage.Region != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_REGION", Value: tests.AtpStorage.Region})
+		if cfg.Storage.Region != "" {
+			container.Env = append(container.Env, corev1.EnvVar{Name: "ATP_STORAGE_REGION", Value: cfg.Storage.Region})
 		}
-		if tests.AtpStorage.ServerUrl != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_SERVER_URL", Value: tests.AtpStorage.ServerUrl})
+		if cfg.Storage.ServerUrl != "" {
+			container.Env = append(container.Env, corev1.EnvVar{Name: "ATP_STORAGE_SERVER_URL", Value: cfg.Storage.ServerUrl})
 		}
-		if tests.AtpStorage.ServerUiUrl != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_SERVER_UI_URL", Value: tests.AtpStorage.ServerUiUrl})
+		if cfg.Storage.ServerUiUrl != "" {
+			container.Env = append(container.Env, corev1.EnvVar{Name: "ATP_STORAGE_SERVER_UI_URL", Value: cfg.Storage.ServerUiUrl})
 		}
-		if tests.AtpStorage.Bucket != "" {
-			env = append(env, corev1.EnvVar{Name: "ATP_STORAGE_BUCKET", Value: tests.AtpStorage.Bucket})
+		if cfg.Storage.Bucket != "" {
+			container.Env = append(container.Env, corev1.EnvVar{Name: "ATP_STORAGE_BUCKET", Value: cfg.Storage.Bucket})
 		}
 	}
 
-	atpReportEnabled := false
-	if tests.AtpReport != nil {
-		atpReportEnabled = tests.AtpReport.Enabled
-	}
-	env = append(env, corev1.EnvVar{Name: "ATP_REPORT_ENABLED", Value: strconv.FormatBool(atpReportEnabled)})
+	container.Env = append(container.Env, corev1.EnvVar{Name: "ATP_REPORT_ENABLED", Value: strconv.FormatBool(cfg.ReportEnabled)})
 
-	if atpReportEnabled {
-		env = append(env,
-			corev1.EnvVar{
-				Name: "ATP_STORAGE_USERNAME",
-				ValueFrom: &corev1.EnvVarSource{
-					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-						Key:                  "atp-storage-username",
+	if cfg.ReportEnabled {
+		container.Env = append(container.Env, corev1.EnvVar{Name: "INTEGRATION_TESTS_SECRETS_DIR", Value: AtpSecretsMountPath})
+		pod.Spec.Volumes = append(pod.Spec.Volumes, corev1.Volume{
+			Name: atpSecretsVolumeName,
+			VolumeSource: corev1.VolumeSource{
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: secretName,
+					Items: []corev1.KeyToPath{
+						{Key: "atp-storage-username", Path: "ATP_STORAGE_USERNAME"},
+						{Key: "atp-storage-password", Path: "ATP_STORAGE_PASSWORD"},
 					},
 				},
 			},
-			corev1.EnvVar{
-				Name: "ATP_STORAGE_PASSWORD",
-				ValueFrom: &corev1.EnvVarSource{
-					SecretKeyRef: &corev1.SecretKeySelector{
-						LocalObjectReference: corev1.LocalObjectReference{Name: secretName},
-						Key:                  "atp-storage-password",
-					},
-				},
-			},
-		)
+		})
+		container.VolumeMounts = append(container.VolumeMounts, corev1.VolumeMount{
+			Name:      atpSecretsVolumeName,
+			MountPath: AtpSecretsMountPath,
+			ReadOnly:  true,
+		})
 	}
 
-	if tests.AtpReportViewUiUrl != "" {
-		env = append(env, corev1.EnvVar{Name: "ATP_REPORT_VIEW_UI_URL", Value: tests.AtpReportViewUiUrl})
+	if cfg.AtpReportViewUiUrl != "" {
+		container.Env = append(container.Env, corev1.EnvVar{Name: "ATP_REPORT_VIEW_UI_URL", Value: cfg.AtpReportViewUiUrl})
 	}
-
-	return env
 }

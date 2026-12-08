@@ -16,8 +16,8 @@
 set -e
 
 # pgBackRest version to build
-PGBACKREST_VERSION="2.55.1"
-PGBACKREST_URL="https://github.com/pgbackrest/pgbackrest/archive/release/${PGBACKREST_VERSION}.tar.gz"
+PGBACKREST_VERSION="2.60.1"
+PGBACKREST_URL="https://github.com/pgbackrest/pgbackrest/releases/download/release/${PGBACKREST_VERSION}/pgbackrest-${PGBACKREST_VERSION}.tar.gz"
 
 # Build directory
 BUILD_DIR="/tmp/pgbackrest-build"
@@ -33,7 +33,7 @@ cd ${BUILD_DIR}
 echo "Downloading pgBackRest ${PGBACKREST_VERSION}..."
 wget -O pgbackrest-${PGBACKREST_VERSION}.tar.gz ${PGBACKREST_URL}
 tar -xzf pgbackrest-${PGBACKREST_VERSION}.tar.gz
-cd pgbackrest-release-${PGBACKREST_VERSION}
+cd pgbackrest-${PGBACKREST_VERSION}
 
 # Configure build with Meson (pgBackRest 2.51+ uses Meson instead of autotools)
 echo "Configuring build with Meson..."

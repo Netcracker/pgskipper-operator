@@ -1,4 +1,4 @@
-FROM ubuntu:22.04@sha256:5ec03bb3441e8b0bf3b4f9cd4629a1ae763010dc3035bb8da3ae6cf026486401
+FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 
 USER root
 
@@ -45,7 +45,8 @@ RUN apt-get --no-install-recommends install -y python3.11 python3-pip python3-de
 RUN groupmod -n postgres tape
 RUN adduser -uid 26 -gid 26 postgres
 
-# Install pgbackrest 2.55.1 from source
+# Install pgBackRest from source
+ENV PGBACKREST_VERSION="2.60.1"
 RUN apt-get --no-install-recommends install -y \
     build-essential \
     libssl-dev \
@@ -59,14 +60,14 @@ RUN apt-get --no-install-recommends install -y \
     ninja-build \
     pkg-config && \
     cd /tmp && \
-    wget https://github.com/pgbackrest/pgbackrest/archive/release/2.55.1.tar.gz && \
-    tar -xzf 2.55.1.tar.gz && \
-    cd pgbackrest-release-2.55.1 && \
+    wget https://github.com/pgbackrest/pgbackrest/releases/download/release/${PGBACKREST_VERSION}/pgbackrest-${PGBACKREST_VERSION}.tar.gz && \
+    tar -xzf pgbackrest-${PGBACKREST_VERSION}.tar.gz && \
+    cd pgbackrest-${PGBACKREST_VERSION} && \
     meson setup build && \
     ninja -C build && \
     ninja -C build install && \
     cd / && \
-    rm -rf /tmp/pgbackrest-release-2.55.1 /tmp/2.55.1.tar.gz && \
+    rm -rf /tmp/pgbackrest-${PGBACKREST_VERSION} /tmp/pgbackrest-${PGBACKREST_VERSION}.tar.gz && \
     apt-get purge -y --auto-remove \
     build-essential \
     libssl-dev \
