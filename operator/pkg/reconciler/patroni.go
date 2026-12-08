@@ -335,7 +335,6 @@ func (r *PatroniReconciler) Reconcile() error {
 		powa.UpdatePgSettings(cr)
 		powa.UpdatePreloadLibraries(cr)
 	}
-
 	// We decide to update preload libraries for exporter by default. In case of supplementary service separation
 	queryexporter.UpdatePreloadLibraries(cr)
 

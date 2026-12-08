@@ -50,7 +50,6 @@ var (
 	//noConnectionDatabases = []string{"template0", "template1"}
 
 	upgradePodOperationTimeout = 240 * time.Minute
-	patroniHealthyTimeout      = 1 * time.Minute
 )
 
 func Init(client client.Client) *Upgrade {
