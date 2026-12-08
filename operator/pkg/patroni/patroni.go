@@ -436,7 +436,6 @@ func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error
 
 func updateOutputPluginLibraries(postgreSQLParams map[string]interface{}) error {
 	outputPlugins := slices.Clone(outputPluginsDefault)
-
 	for key, value := range postgreSQLParams {
 		if key == "shared_preload_libraries" {
 			sharedPreloadLibraries := strings.Split(value.(string), ",")

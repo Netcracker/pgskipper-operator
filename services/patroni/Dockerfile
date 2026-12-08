@@ -30,7 +30,10 @@ COPY ./scripts/postgresql.conf /tmp/postgresql.conf
 COPY ./scripts/fix_permission.sh /usr/libexec/fix-permissions
 COPY ./scripts/* /
 
-RUN echo "deb [trusted=yes] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" >> /etc/apt/sources.list.d/pgdg.list
+RUN echo "deb [trusted=yes] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
+    > /etc/apt/sources.list.d/pgdg.list && \
+    echo "deb [trusted=yes] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
+    > /etc/apt/sources.list.d/pigsty.list
 
 RUN ls -la /etc/apt/
 
@@ -87,60 +90,12 @@ RUN apt-get --no-install-recommends install -y \
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-RUN set -eux; \
-    common_packages=" \
-        postgresql-${PG_VERSION} \
-        postgresql-contrib-${PG_VERSION} \
-        postgresql-server-dev-${PG_VERSION} \
-        postgresql-plpython3-${PG_VERSION} \
-        postgresql-${PG_VERSION}-hypopg \
-        postgresql-${PG_VERSION}-powa \
-        postgresql-${PG_VERSION}-orafce \
-        postgresql-${PG_VERSION}-cron \
-        postgresql-${PG_VERSION}-repack \
-        postgresql-${PG_VERSION}-pgaudit \
-        postgresql-${PG_VERSION}-pg-stat-kcache \
-        postgresql-${PG_VERSION}-pg-qualstats \
-        postgresql-${PG_VERSION}-set-user \
-        postgresql-${PG_VERSION}-pg-wait-sampling \
-        postgresql-${PG_VERSION}-pg-track-settings \
-        postgresql-${PG_VERSION}-pg-hint-plan \
-        postgresql-${PG_VERSION}-pglogical \
-        postgresql-${PG_VERSION}-pgvector \
-        hostname gettext jq vim \
-    "; \
-    if [ "$PG_VERSION" -ge 19 ]; then \
-        version_specific_packages=" \
-            postgresql-19-postgis-3 \
-        "; \
-    else \
-        version_specific_packages=" \
-            postgresql-${PG_VERSION}-postgis \
-            postgresql-${PG_VERSION}-pgnodemx \
-            postgresql-${PG_VERSION}-decoderbufs \
-            postgresql-${PG_VERSION}-pg-failover-slots \
-        "; \
-    fi; \
-    apt-get update; \
-    apt-get --no-install-recommends install -y \
-        $common_packages $version_specific_packages; \
-    rm -rf /var/lib/apt/lists/*
-
-ARG DECODERBUFS_COMMIT=b72f7c96f9df58176843d0ca5bf8d63857ef299f
-RUN set -eux; \
-    if [ "$PG_VERSION" -ge 19 ]; then \
-        apt-get update; \
-        apt-get --no-install-recommends install -y libprotobuf-c1 libprotobuf-c-dev pkg-config git make gcc ca-certificates; \
-        git clone https://github.com/debezium/postgres-decoderbufs.git /tmp/decoderbufs; \
-        cd /tmp/decoderbufs; \
-        git checkout "$DECODERBUFS_COMMIT"; \
-        make; \
-        make install; \
-        cd /; \
-        rm -rf /tmp/decoderbufs; \
-        apt-get purge -y --auto-remove libprotobuf-c-dev pkg-config git make gcc; \
-        rm -rf /var/lib/apt/lists/*; \
-    fi
+RUN apt-get update && \
+    apt-get --no-install-recommends install -y postgresql-$PG_VERSION postgresql-contrib-$PG_VERSION postgresql-server-dev-$PG_VERSION postgresql-plpython3-$PG_VERSION postgresql-$PG_VERSION-hypopg postgresql-$PG_VERSION-powa postgresql-$PG_VERSION-orafce\
+    hostname gettext jq vim \
+    postgresql-$PG_VERSION-cron postgresql-$PG_VERSION-repack postgresql-$PG_VERSION-pgaudit postgresql-$PG_VERSION-pg-stat-kcache postgresql-$PG_VERSION-pg-qualstats postgresql-$PG_VERSION-set-user postgresql-$PG_VERSION-postgis \
+    postgresql-$PG_VERSION-pg-wait-sampling postgresql-$PG_VERSION-pg-track-settings postgresql-$PG_VERSION-pg-hint-plan postgresql-$PG_VERSION-pgnodemx postgresql-$PG_VERSION-decoderbufs postgresql-$PG_VERSION-pglogical postgresql-$PG_VERSION-pgvector \
+    postgresql-$PG_VERSION-pg-failover-slots
 
 # Install LDAP utilities including openldap-clients and necessary libraries
 RUN apt-get update && apt-get install -y \
@@ -182,9 +137,13 @@ RUN apt-get update && apt-get install -y git make gcc && \
     rm -rf pgsentinel
 
 # Install credcheck extension
-RUN apt-get update && apt-get install -y postgresql-$PG_VERSION-credcheck
+RUN apt-get update && \
+    apt-get install -y postgresql-${PG_VERSION}-credcheck && \
+    rm -rf /var/lib/apt/lists/*
 
-RUN apt-get install -y alien vmtouch openssh-server
+RUN apt-get update && \
+    apt-get install -y alien vmtouch openssh-server && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN cat /root/.pip/pip.conf
 # 1. Install pip dependencies
@@ -200,7 +159,11 @@ RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0 && \
            /usr/lib/python3/dist-packages/wheel*
 
 # Explicitly install patched libaom3 version
-RUN apt-get --no-install-recommends install -y libaom3=3.3.0-1ubuntu0.1 || apt-get --no-install-recommends install -y libaom3
+RUN apt-get update && \
+    (apt-get --no-install-recommends install -y libaom3=3.3.0-1ubuntu0.1 || \
+     apt-get --no-install-recommends install -y libaom3) && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN mv /var/lib/postgresql /var/lib/pgsql
 
 RUN sed -i "s/postgres:!/postgres:*/" /etc/shadow && \

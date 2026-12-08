@@ -336,27 +336,11 @@ func (r *PatroniReconciler) Reconcile() error {
 		powa.UpdatePreloadLibraries(cr)
 	}
 
-	var pgVersion string
-
-	if cr.Spec != nil && cr.Spec.Patroni != nil {
-		pgVersion = helper.ExtractPGVersionFromImage(cr.Spec.Patroni.DockerImage)
-	}
-
-	if pgVersion == "" {
-		logger.Warn("Cannot determine PostgreSQL version from configured image; trying master pod")
-		masterPods, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
-		if err == nil && len(masterPods.Items) > 0 {
-			pgVersion = r.helper.GetPGVersion(masterPods.Items[0].Name)
-			if pgVersion != "" {
-				logger.Info(fmt.Sprintf("Detected PostgreSQL version from master pod: %s", pgVersion))
-			}
-		}
-	}
-
-	queryexporter.UpdatePreloadLibraries(cr, pgVersion)
+	// We decide to update preload libraries for exporter by default. In case of supplementary service separation
+	queryexporter.UpdatePreloadLibraries(cr)
 
 	// Validate and apply additional settings for use slots
-	r.applyUseSlotsAdditionalSettings(cr, pgVersion)
+	r.applyUseSlotsAdditionalSettings(cr)
 
 	if err := patroni.UpdatePatroniParams(patroniSpec, r.cluster.PatroniUrl); err != nil {
 		logger.Error("Failed to update Patroni Params, exiting", zap.Error(err))
@@ -1136,13 +1120,20 @@ func (r *PatroniReconciler) performLocaleUpgrade(cr *v1.PatroniCore, localeVersi
 	return nil
 }
 
-func (r *PatroniReconciler) applyUseSlotsAdditionalSettings(cr *v1.PatroniCore, versionStr string) {
+func (r *PatroniReconciler) applyUseSlotsAdditionalSettings(cr *v1.PatroniCore) {
 	if cr.Spec == nil || cr.Spec.Patroni == nil || !cr.Spec.Patroni.UseSlots {
 		return
 	}
 
 	ensureMaxSlotWalKeepSize(cr)
 
+	masterPods, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
+	if err != nil || len(masterPods.Items) == 0 {
+		logger.Warn("Cannot determine PostgreSQL version for useSlots companion settings; skipping")
+		return
+	}
+
+	versionStr := r.helper.GetPGVersion(masterPods.Items[0].Name)
 	if versionStr == "" {
 		logger.Warn("PostgreSQL version is empty; skipping useSlots companion settings")
 		return

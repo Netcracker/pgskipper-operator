@@ -19,45 +19,6 @@ SLEEP_BETWEEN_ITERATIONS=5
 
 [[ "${DEBUG}" == 'true' ]] && set -x
 
-UNSUPPORTED_LIBRARIES_PATTERN='pgnodemx|pg_failover_slots'
-
-# Removes unsupported libraries from shared_preload_libraries in the given config files.
-function remove_unsupported_libraries_from_file() {
-    for config_file in "$@"; do
-        [[ -f "${config_file}" ]] || continue
-
-        sed -i -E \
-            -e "/^[[:space:]]*(${UNSUPPORTED_LIBRARIES_PATTERN})\./d" \
-            "${config_file}"
-        sed -i -E \
-            -e "/^[[:space:]]*shared_preload_libraries[[:space:]]*=/s/\b(${UNSUPPORTED_LIBRARIES_PATTERN})(\.so)?\b//g" \
-            -e "/^[[:space:]]*shared_preload_libraries[[:space:]]*=/s/,[[:space:]]*(#.*)?$/\1/" \
-            -e "/^[[:space:]]*shared_preload_libraries[[:space:]]*=/s/=([[:space:]]*),/=\1/" \
-            -e "/^[[:space:]]*shared_preload_libraries[[:space:]]*=/s/,[[:space:]]*,/,/g" \
-            "${config_file}"
-        echo "[$(date +%Y-%m-%dT%H:%M:%S)] shared_preload_libraries after cleanup in ${config_file}:"
-        grep "shared_preload_libraries" "${config_file}" || echo "shared_preload_libraries is not set"
-    done
-}
-
-function remove_unsupported_settings_from_file() {
-    for config_file in "$@"; do
-        [[ -f "${config_file}" ]] || continue
-        sed -i -E '/^[[:space:]]*(pgnodemx\.|database_.*\.subtree|role_.*\.subtree)/d' "${config_file}"
-        [[ -e "${config_file}" ]] || touch "${config_file}"
-    done
-}
-
-function prepare_config_for_pg19_upgrade() {
-    echo "[$(date +%Y-%m-%dT%H:%M:%S)] Preparing PostgreSQL configuration for PG${PG_VERSION_TARGET}"
-    remove_unsupported_libraries_from_file \
-        /tmp/configs/*.conf \
-        "/var/lib/pgsql/data/${DATA_DIR}"/*.conf
-    remove_unsupported_settings_from_file \
-        /tmp/configs/*.conf \
-        "/var/lib/pgsql/data/${DATA_DIR}"/*.conf
-}
-
 function handle_master_upgrade() {
     cd /var/lib/pgsql/data/
     echo "[$(date +%Y-%m-%dT%H:%M:%S)] cur path: $(pwd)"
@@ -110,11 +71,6 @@ function handle_master_upgrade() {
     mkdir "/tmp/configs/"
     cp /var/lib/pgsql/data/"${DATA_DIR}"/*.conf "/tmp/configs/"
 
-    # PG19+ images do not ship pgnodemx and pg_failover_slots, the old configuration can still reference them
-    if [[ "${PG_VERSION_TARGET}" =~ ^[0-9]+$ ]] && [[ ${PG_VERSION_TARGET} -ge 19 ]]; then
-        prepare_config_for_pg19_upgrade
-    fi
-
     echo "turning off wal archiving"
     sed -e '/archive_command/ s/^#*/#/' -i "$MIGRATION_PATH/tmp/pg/postgresql.conf"
     sed -e '/archive_mode/ s/^#*/#/' -i "$MIGRATION_PATH/tmp/pg/postgresql.conf"
@@ -137,11 +93,6 @@ function handle_master_upgrade() {
 
     if [[ -z ${SHARED_PRELOAD_LIBRARIES} ]]; then
         echo "shared_preload_libraries is not found in PostgreSQL config, please check PostgreSQL params, exiting..."
-        exit 1
-    fi
-    
-    if [[ "$SHARED_PRELOAD_LIBRARIES" =~ ^[[:space:]]*shared_preload_libraries[[:space:]]*=[[:space:]]*[\"\']?[[:space:],]*[\"\']?[[:space:]]*$ ]]; then
-        echo "shared_preload_libraries is empty in PostgreSQL config after removing unsupported libraries, please check PostgreSQL params, exiting..."
         exit 1
     fi
 
@@ -266,10 +217,6 @@ function handle_master_upgrade() {
     [ -f /var/lib/pgsql/data/target_version ] && rm -rf /var/lib/pgsql/data/target_version
 
     echo "[$(date +%Y-%m-%dT%H:%M:%S)] moving configs to directory"
-
-    if [[ "${PG_VERSION_TARGET}" =~ ^[0-9]+$ ]] && [[ ${PG_VERSION_TARGET} -ge 19 ]]; then
-        prepare_config_for_pg19_upgrade
-    fi
     mv /tmp/configs/* "/var/lib/pgsql/data/${DATA_DIR}/"
     echo "[$(date +%Y-%m-%dT%H:%M:%S)] exiting"
 }

@@ -183,20 +183,8 @@ func getEnvVariables(spec v1.QueryExporter) []corev1.EnvVar {
 	}
 }
 
-func UpdatePreloadLibraries(cr *patroniv1.PatroniCore, pgVersion string) {
-	majorVersion, err := strconv.ParseInt(pgVersion, 10, 64)
-	if err != nil {
-		logger.Warn("Cannot determine PostgreSQL version; skipping preload library update")
-		return
-	}
-	includePgnodemx := err == nil && majorVersion < 19
-
-	if !includePgnodemx {
-		logger.Warn("PostgreSQL version unavailable or >= 19; removing pgnodemx from preload libraries")
-		helper.RemovePreloadLibrary(cr, "pgnodemx")
-	}
-
-	helper.UpdatePreloadLibraries(cr, getPreloadLibraries(includePgnodemx))
+func UpdatePreloadLibraries(cr *patroniv1.PatroniCore) {
+	helper.UpdatePreloadLibraries(cr, preloadLibraries)
 }
 
 func GetService() *corev1.Service {
@@ -270,17 +258,4 @@ func getExporterCreds() (QueryExporterCreds, error) {
 	username := pgClient.EscapeString(string(foundSecret.Data["username"]))
 	password := pgClient.EscapeString(string(foundSecret.Data["password"]))
 	return QueryExporterCreds{username: username, password: password}, nil
-}
-
-func getPreloadLibraries(includePgnodemx bool) []string {
-	libraries := make([]string, 0, len(preloadLibraries))
-
-	for _, library := range preloadLibraries {
-		if library == "pgnodemx" && !includePgnodemx {
-			continue
-		}
-		libraries = append(libraries, library)
-	}
-
-	return libraries
 }
