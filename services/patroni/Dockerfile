@@ -30,10 +30,34 @@ COPY ./scripts/postgresql.conf /tmp/postgresql.conf
 COPY ./scripts/fix_permission.sh /usr/libexec/fix-permissions
 COPY ./scripts/* /
 
-RUN echo "deb [trusted=yes] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg && \
+    mkdir -p /etc/apt/keyrings && \
+    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        -o /etc/apt/keyrings/pgdg.asc && \
+    pgdg_fingerprint=$(gpg --show-keys --with-colons /etc/apt/keyrings/pgdg.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+    test "$pgdg_fingerprint" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" && \
+    echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
     > /etc/apt/sources.list.d/pgdg.list && \
-    echo "deb [trusted=yes] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
-    > /etc/apt/sources.list.d/pigsty.list
+    if [ "$PG_VERSION" -ge 19 ]; then \
+        curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.asc && \
+        fingerprint=$(gpg --show-keys --with-colons /tmp/pigsty.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+        test "$fingerprint" = "9592A7BC7A682E7333376E09E7935D8DB9BD8B20" && \
+        gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.asc && \
+        chmod 0644 /etc/apt/keyrings/pigsty.gpg && \
+        echo "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
+        > /etc/apt/sources.list.d/pigsty.list && \
+        printf '%s\n' \
+        'Package: *' \
+        'Pin: origin repo.pigsty.io' \
+        'Pin-Priority: 100' \
+        '' \
+        'Package: postgresql-19-pgnodemx postgresql-19-decoderbufs' \
+        'Pin: origin repo.pigsty.io' \
+        'Pin-Priority: 500' \
+        > /etc/apt/preferences.d/pigsty && \
+        rm -f /tmp/pigsty.asc; \
+    fi
 
 RUN ls -la /etc/apt/
 
@@ -110,31 +134,31 @@ RUN localedef -i en_US -f UTF-8 en_US.UTF-8 && \
     localedef -i es_PE -f UTF-8 es_PE.UTF-8 && \
     localedef -i es_ES -f UTF-8 es_ES.UTF-8
 
-RUN wget https://github.com/zubkov-andrei/pg_profile/releases/download/4.8/pg_profile--4.8.tar.gz && \
-    tar -xzf pg_profile--4.8.tar.gz --directory $(pg_config --sharedir)/extension && \
-    rm -rf pg_profile--4.8.tar.gz
+RUN wget https://github.com/zubkov-andrei/pg_profile/releases/download/4.16/pg_profile--4.16.tar.gz && \
+    tar -xzf pg_profile--4.16.tar.gz --directory $(pg_config --sharedir)/extension && \
+    rm -rf pg_profile--4.16.tar.gz
 
 # Install pgsentinel and pg_dbms_stats
-RUN apt-get update && apt-get install -y git make gcc && \
-    git clone https://github.com/pgsentinel/pgsentinel.git && \
-    cd pgsentinel && \
-    if [ "$PG_VERSION" -ge 19 ]; then \
-        git checkout v1.5.2; \
+RUN if [ "$PG_VERSION" -ge 19 ]; then \
+        apt-get update && apt-get install -y postgresql-$PG_VERSION-pgsentinel; \
     else \
-        git checkout 0218c2147daab0d2dbbf08433cb480163d321839; \
-    fi && \
-    cd src && make install && \
-    cd ../.. && \
-    if [ "$PG_VERSION" -lt 18 ]; then \
-        git clone --depth 1 --branch REL14_0 https://github.com/ossc-db/pg_dbms_stats.git && \
-        cd pg_dbms_stats && sed -i 's/$(MAJORVERSION)/14/g' Makefile && \
-        make install && \
-        cd .. ; \
-    else \
-        echo "Skipping pg_dbms_stats: not supported on PostgreSQL $PG_VERSION"; \
-    fi && \
-    apt-get purge -y --auto-remove git make gcc && \
-    rm -rf pgsentinel
+        apt-get update && apt-get install -y git make gcc && \
+        git clone https://github.com/pgsentinel/pgsentinel.git && \
+        cd pgsentinel && \
+        git checkout 145e73f738821b1fe36575c728635dd7aba26a6a && \
+        cd src && make install && \
+        cd ../.. && \
+        if [ "$PG_VERSION" -lt 18 ]; then \
+            git clone --depth 1 --branch REL14_0 https://github.com/ossc-db/pg_dbms_stats.git && \
+            cd pg_dbms_stats && sed -i 's/$(MAJORVERSION)/14/g' Makefile && \
+            make install && \
+            cd .. ; \
+        else \
+            echo "Skipping pg_dbms_stats: not supported on PostgreSQL $PG_VERSION"; \
+        fi && \
+        apt-get purge -y --auto-remove git make gcc && \
+        rm -rf pgsentinel; \
+    fi
 
 # Install credcheck extension
 RUN apt-get update && \

@@ -183,6 +183,7 @@ patroni:
   # Should be specified in key: value format, where is key is a name of PostgreSQL parameter.
   postgreSQLParams:
     - "password_encryption: md5"
+    # - "md5_password_warnings: off"  #PostgreSQL 19 and above
     - "max_connections: 200"
     - "shared_preload_libraries: pg_stat_statements, pg_hint_plan, pg_cron"
     - "tcp_keepalives_idle: 300"

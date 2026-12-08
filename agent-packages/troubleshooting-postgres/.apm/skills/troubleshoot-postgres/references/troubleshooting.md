@@ -832,6 +832,29 @@ Every key under `config.pgbouncer` goes to the `[pgbouncer]` section of `pgbounc
 - The `pgbouncer` user or the `public.lookup` function that `auth_query` calls is missing in the target database.
 - The client limit (`max_client_conn`) or the pool size (`default_pool_size`) is exhausted.
 
+### PostgreSQL logs MD5 password warnings after every connection
+
+**Symptom:** On PostgreSQL 19, the server log contains a warning such as the following after each successful
+MD5 password authentication:
+
+```text
+WARNING:  MD5 password authentication is deprecated and will be removed in a future release
+```
+
+**Cause:** PostgreSQL 19 warns on every successful MD5 password authentication. The cluster keeps
+`password_encryption: md5` and MD5 `pg_hba` rules, and Patroni, the backup daemon and the monitoring
+components reconnect frequently, so the warnings repeat.
+
+**Fix:** The operator sets `md5_password_warnings: off` in `postgresql.parameters` automatically when it
+detects a PostgreSQL 19 or later server. On earlier servers the parameter does not exist and is not set.
+To override it, set the parameter explicitly in `patroni.postgreSQLParams` (patroni-core chart):
+
+```yaml
+patroni:
+  postgreSQLParams:
+    - "md5_password_warnings: off"
+```
+
 ## DBaaS issues
 
 ### Frozen prepared transactions block DBaaS operations

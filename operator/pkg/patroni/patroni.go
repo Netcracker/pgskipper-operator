@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -413,6 +414,13 @@ func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error
 		postgreSQLParams["password_encryption"] = constants.PasswordEncryption
 	}
 
+	if pgVersion := extractPostgresVersionFromImage(patroni.DockerImage); pgVersion >= 19 {
+
+		if _, isMapContainsKey := postgreSQLParams["md5_password_warnings"]; !isMapContainsKey {
+			postgreSQLParams["md5_password_warnings"] = "off"
+		}
+	}
+
 	postgreSQL := map[string]interface{}{}
 
 	if err := updateOutputPluginLibraries(postgreSQLParams); err != nil {
@@ -700,4 +708,21 @@ func UpdateKubernetesSettings(configMap *corev1.ConfigMap, labelValue string, co
 
 	configMap.Data[configMapKey] = string(result)
 	return configMap, nil
+}
+
+func extractPostgresVersionFromImage(image string) int64 {
+	if image == "" {
+		return 0
+	}
+	imageName := image
+	if idx := strings.LastIndex(imageName, ":"); idx > strings.LastIndex(imageName, "/") {
+		imageName = imageName[:idx]
+	}
+	parts := strings.Split(imageName, "-")
+	for _, part := range parts {
+		if version, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && version >= 10 && version <= 100 {
+			return version
+		}
+	}
+	return 0
 }

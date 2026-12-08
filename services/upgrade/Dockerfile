@@ -1,6 +1,7 @@
 FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 
 USER root
+ARG PG_VERSION=15 # Default to 15 if not provided
 
 ENV LC_ALL=en_US.UTF-8 \
     LANG=en_US.UTF-8
@@ -12,10 +13,39 @@ RUN mkdir -p /var/lib/pgsql/data/ && mkdir -p /var/lib/pgsql/tmp_data/
 # fix for non-ha
 RUN mkdir /properties && touch /properties/empty-conf.conf
 
-RUN echo "deb [trusted=yes] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
+# Install prerequisites for repository GPG validation
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg
+
+# Configure PostgreSQL repositories
+# Configure PostgreSQL repositories
+RUN mkdir -p /etc/apt/keyrings && \
+    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        -o /etc/apt/keyrings/pgdg.asc && \
+    pgdg_fingerprint=$(gpg --show-keys --with-colons /etc/apt/keyrings/pgdg.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+    test "$pgdg_fingerprint" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" && \
+    chmod 0644 /etc/apt/keyrings/pgdg.asc && \
+    echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
     > /etc/apt/sources.list.d/pgdg.list && \
-    echo "deb [trusted=yes] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
-    > /etc/apt/sources.list.d/pigsty.list
+    curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.asc && \
+    pigsty_fingerprint=$(gpg --show-keys --with-colons /tmp/pigsty.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+    test "$pigsty_fingerprint" = "9592A7BC7A682E7333376E09E7935D8DB9BD8B20" && \
+    gpg --batch --dearmor \
+        -o /etc/apt/keyrings/pigsty.gpg \
+        /tmp/pigsty.asc && \
+    chmod 0644 /etc/apt/keyrings/pigsty.gpg && \
+    rm -f /tmp/pigsty.asc && \
+    echo "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
+    > /etc/apt/sources.list.d/pigsty.list && \
+    printf '%s\n' \
+    'Package: *' \
+    'Pin: origin repo.pigsty.io' \
+    'Pin-Priority: 100' \
+    '' \
+    'Package: postgresql-19-pgnodemx postgresql-19-decoderbufs' \
+    'Pin: origin repo.pigsty.io' \
+    'Pin-Priority: 500' \
+    > /etc/apt/preferences.d/pigsty
 RUN ls -la /etc/apt/
 RUN apt-get -y update
 RUN apt-get -o DPkg::Options::="--force-confnew" -y dist-upgrade
