@@ -137,8 +137,9 @@ RUN cat /root/.pip/pip.conf
 # 1. Install pip dependencies
 # 2. Uninstall pip-managed setuptools, wheel, and jaraco
 # 3. Surgically delete system-managed setuptools and wheel folders (leaves pip intact)
+COPY requirements.txt /root/requirements.txt
 RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0 && \
-    python3 -m pip install psutil patroni[kubernetes,etcd] psycopg2==2.9.5 requests python-dateutil urllib3 six prettytable --no-cache && \
+    python3 -m pip install --no-cache-dir -r /root/requirements.txt && \
     python3 -m pip uninstall -y jaraco.context setuptools wheel && \
     rm -rf /usr/local/lib/python3.10/dist-packages/setuptools* \
            /usr/local/lib/python3.10/dist-packages/wheel* \
