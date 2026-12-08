@@ -100,6 +100,12 @@
     "externalDataBase": {
       "$ref": "#/$defs/externalDataBase"
     },
+    "cloudSql": {
+      "$ref": "#/$defs/cloudSql"
+    },
+    "consulRegistration": {
+      "$ref": "#/$defs/consulRegistration"
+    },
     "dbaas": {
       "$ref": "#/$defs/dbaas"
     },
@@ -295,64 +301,20 @@
           "type": "string"
         },
         "cloudSql": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "project": {
-              "type": "string"
-            },
-            "instance": {
-              "type": "string"
-            },
-            "authSecretName": {
-              "type": "string"
+          "description": "Not read by the chart. Use the top-level cloudSql.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/cloudSql"
             }
-          }
+          ]
         },
         "consulRegistration": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "checkInterval": {
-              "type": "string"
-            },
-            "checkTimeout": {
-              "type": "string"
-            },
-            "deregisterAfter": {
-              "type": "string"
-            },
-            "host": {
-              "type": "string"
-            },
-            "serviceName": {
-              "type": "string"
-            },
-            "meta": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
-            },
-            "tags": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "leaderMeta": {
-              "type": "object",
-              "additionalProperties": {
-                "type": "string"
-              }
-            },
-            "leaderTags": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
+          "description": "Not read by the chart. Use the top-level consulRegistration.",
+          "allOf": [
+            {
+              "$ref": "#/$defs/consulRegistration"
             }
-          }
+          ]
         },
         "affinity": {
           "$ref": "#/$defs/affinity"
@@ -1481,6 +1443,66 @@
             "type": "string"
           },
           "description": "Optional annotations to apply to PVCs created for this storage. Use this to protect PVCs from ArgoCD pruning or add custom metadata."
+        }
+      }
+    },
+    "cloudSql": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project": {
+          "type": "string"
+        },
+        "instance": {
+          "type": "string"
+        },
+        "authSecretName": {
+          "type": "string"
+        }
+      }
+    },
+    "consulRegistration": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "checkInterval": {
+          "type": "string"
+        },
+        "checkTimeout": {
+          "type": "string"
+        },
+        "deregisterAfter": {
+          "type": "string"
+        },
+        "host": {
+          "type": "string"
+        },
+        "serviceName": {
+          "type": "string"
+        },
+        "meta": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "leaderMeta": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "leaderTags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     },

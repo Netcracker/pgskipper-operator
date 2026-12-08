@@ -3,8 +3,10 @@ ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 GO_MODULES := $(sort $(patsubst %/go.mod,%,$(shell find $(ROOT)/operator $(ROOT)/services -name go.mod -not -path '*/vendor/*')))
 GOLANGCI_CONFIG := $(ROOT)/.github/linters/.golangci.yml
 FLAKE8_CONFIG := $(ROOT)/.github/linters/.flake8
+HELM_CHARTS := $(ROOT)/operator/charts/patroni-core \
+               $(ROOT)/operator/charts/patroni-services
 
-.PHONY: fmt vet lint test verify build modules
+.PHONY: fmt vet lint test verify build modules verify-helm
 
 modules:
 	@printf '%s\n' $(GO_MODULES)
@@ -60,6 +62,28 @@ build:
 		echo "==> Building: $$module"; \
 		(cd "$$module" && go build ./...); \
 	done
+
+verify-helm:
+	@command -v helm >/dev/null || { echo "helm is not installed"; exit 1; }
+	@set -e; \
+	shopt -s nullglob; \
+	for chart in $(HELM_CHARTS); do \
+		echo "==> Checking values schema: $$chart"; \
+		test -f "$$chart/values.schema.json" || { \
+			echo "Missing values.schema.json in $$chart"; \
+			exit 1; \
+		}; \
+		echo "==> Helm lint: $$chart"; \
+		helm lint "$$chart"; \
+		echo "==> Helm template: $$chart"; \
+		helm template "$$(basename "$$chart")" "$$chart" > /dev/null; \
+		for profile in "$$chart"/values-profiles/values-*.yaml; do \
+			echo "==> Checking Helm values profile $$profile"; \
+			helm lint "$$chart" -f "$$profile"; \
+			helm template "$$(basename "$$chart")" "$$chart" -f "$$profile" > /dev/null; \
+		done; \
+	done
+	@echo "==> All Helm verification checks passed!"
 
 
 verify: fmt vet lint test
