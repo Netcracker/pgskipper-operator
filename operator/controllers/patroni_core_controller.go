@@ -152,8 +152,8 @@ func (pr *PatroniCoreReconciler) Reconcile(ctx context.Context, request ctrl.Req
 
 	newResVersion := cr.ResourceVersion
 	newCrHash := utils.HashJson(cr.Spec)
-	checkSlot := cr.Generation != pr.crGeneration && cr.Annotations[patroni.DrPermanentSlotAnnotation] != "" &&
-		!patroni.IsDrPermanentSlotEnabled(cr)
+	// An explicit false and an omitted DR slot field have the same typed spec hash.
+	checkSlot := cr.Generation != pr.crGeneration && !patroni.IsDrPermanentSlotEnabled(cr)
 	if (pr.resVersions[cr.Name] == newResVersion ||
 		(pr.crHash == newCrHash && !checkSlot)) && (len(cr.Status.Conditions) != 0 &&
 		(cr.Status.Conditions[0].Type != Failed || (cr.Status.Conditions[0].Type == Failed && pr.errorCounter == 0))) {

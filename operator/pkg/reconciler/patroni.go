@@ -77,7 +77,14 @@ func NewPatroniReconciler(cr *v1.PatroniCore, helper *helper.PatroniHelper, upgr
 
 func (r *PatroniReconciler) Reconcile() error {
 	cr := r.cr
-	removeDrSlot, err := r.helper.DrSlotRemovalRequested(cr)
+	drSlotConfigMap, managedSlot, err := r.helper.GetDrSlotConfigMap(cr)
+	if err != nil {
+		return err
+	}
+	if managedSlot != "" && managedSlot != r.cluster.ClusterName {
+		return fmt.Errorf("recorded DR slot %q differs from the cluster name %q", managedSlot, r.cluster.ClusterName)
+	}
+	removeDrSlot, err := r.helper.DrSlotRemovalRequested(cr, managedSlot)
 	if err != nil {
 		return err
 	}
@@ -185,7 +192,7 @@ func (r *PatroniReconciler) Reconcile() error {
 			return err
 		}
 		// Runs before the health checks below, which stop the reconcile on a degraded cluster.
-		if err := r.reconcileDrPermanentSlot(cr, removeDrSlot); err != nil {
+		if err := r.reconcileDrPermanentSlot(cr, managedSlot, removeDrSlot); err != nil {
 			return err
 		}
 
@@ -327,7 +334,7 @@ func (r *PatroniReconciler) Reconcile() error {
 		if err != nil {
 			return err
 		}
-		if err := r.reconcileDrPermanentSlot(cr, removeDrSlot); err != nil {
+		if err := r.reconcileDrPermanentSlot(cr, managedSlot, removeDrSlot); err != nil {
 			return err
 		}
 	}
@@ -344,7 +351,7 @@ func (r *PatroniReconciler) Reconcile() error {
 	}
 
 	if removeDrSlot {
-		if err := r.helper.PatchPatroniCoreAnnotation(cr, patroni.DrPermanentSlotAnnotation, nil); err != nil {
+		if err := r.helper.DeleteDrSlotConfigMap(drSlotConfigMap); err != nil {
 			return err
 		}
 	}
@@ -1158,12 +1165,7 @@ func (r *PatroniReconciler) performLocaleUpgrade(cr *v1.PatroniCore, localeVersi
 	return nil
 }
 
-func (r *PatroniReconciler) reconcileDrPermanentSlot(cr *v1.PatroniCore, removeDrSlot bool) error {
-	managedSlot := cr.Annotations[patroni.DrPermanentSlotAnnotation]
-	if managedSlot != "" && managedSlot != r.cluster.ClusterName {
-		return fmt.Errorf("recorded DR slot %q differs from the cluster name %q", managedSlot, r.cluster.ClusterName)
-	}
-
+func (r *PatroniReconciler) reconcileDrPermanentSlot(cr *v1.PatroniCore, managedSlot string, removeDrSlot bool) error {
 	if !patroni.IsDrPermanentSlotEnabled(cr) {
 		if !removeDrSlot {
 			return nil
@@ -1199,7 +1201,7 @@ func (r *PatroniReconciler) reconcileDrPermanentSlot(cr *v1.PatroniCore, removeD
 		if exists {
 			return fmt.Errorf("DR slot %q already exists outside operator management", slotName)
 		}
-		if err := r.helper.PatchPatroniCoreAnnotation(cr, patroni.DrPermanentSlotAnnotation, &slotName); err != nil {
+		if err := r.helper.CreateDrSlotConfigMap(cr, slotName); err != nil {
 			return err
 		}
 	}

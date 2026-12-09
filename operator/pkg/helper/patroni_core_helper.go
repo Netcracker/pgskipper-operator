@@ -17,7 +17,6 @@ package helper
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	genericerror "errors"
 	"fmt"
 	"slices"
@@ -36,6 +35,7 @@ import (
 	"github.com/pkg/errors"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -55,6 +55,44 @@ var (
 type PatroniHelper struct {
 	ResourceManager
 	cr qubershipv1.PatroniCore
+}
+
+const drSlotNameKey = "slotName"
+
+func (ph *PatroniHelper) GetDrSlotConfigMap(cr *qubershipv1.PatroniCore) (*corev1.ConfigMap, string, error) {
+	key := client.ObjectKey{Namespace: cr.Namespace, Name: cr.Name + "-dr-slot"}
+	cm := &corev1.ConfigMap{}
+	err := ph.kubeClient.Get(context.TODO(), key, cm)
+	if apierrors.IsNotFound(err) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot read DR slot ConfigMap %s: %w", key, err)
+	}
+	slotName := cm.Data[drSlotNameKey]
+	if slotName == "" {
+		return nil, "", fmt.Errorf("DR slot ConfigMap %s is missing %s", key, drSlotNameKey)
+	}
+	return cm, slotName, nil
+}
+
+func (ph *PatroniHelper) CreateDrSlotConfigMap(cr *qubershipv1.PatroniCore, slotName string) error {
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: cr.Namespace, Name: cr.Name + "-dr-slot"},
+		Data:       map[string]string{drSlotNameKey: slotName},
+	}
+	if err := ph.kubeClient.Create(context.TODO(), cm); err != nil {
+		return fmt.Errorf("cannot create DR slot ConfigMap %s: %w", client.ObjectKeyFromObject(cm), err)
+	}
+	return nil
+}
+
+func (ph *PatroniHelper) DeleteDrSlotConfigMap(cm *corev1.ConfigMap) error {
+	preconditions := client.Preconditions{UID: &cm.UID, ResourceVersion: &cm.ResourceVersion}
+	if err := ph.kubeClient.Delete(context.TODO(), cm, preconditions); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("cannot delete DR slot ConfigMap %s: %w", client.ObjectKeyFromObject(cm), err)
+	}
+	return nil
 }
 
 func GetPatroniHelper() *PatroniHelper {
@@ -80,33 +118,8 @@ func (ph *PatroniHelper) UpdatePatroniCore(service *qubershipv1.PatroniCore) err
 	return nil
 }
 
-func (ph *PatroniHelper) PatchPatroniCoreAnnotation(cr *qubershipv1.PatroniCore, key string, value *string) error {
-	patch, err := json.Marshal(map[string]interface{}{
-		"metadata": map[string]interface{}{
-			"annotations": map[string]interface{}{key: value},
-		},
-	})
-	if err != nil {
-		return err
-	}
-	crCopy := cr.DeepCopy()
-	if err = ph.kubeClient.Patch(context.TODO(), crCopy, client.RawPatch(types.MergePatchType, patch)); err != nil {
-		logger.Error(fmt.Sprintf("Failed to patch annotation %s on PatroniCore %s", key, cr.Name), zap.Error(err))
-		return err
-	}
-	if annotation, ok := crCopy.Annotations[key]; ok {
-		if cr.Annotations == nil {
-			cr.Annotations = make(map[string]string)
-		}
-		cr.Annotations[key] = annotation
-	} else {
-		delete(cr.Annotations, key)
-	}
-	return nil
-}
-
-func (ph *PatroniHelper) DrSlotRemovalRequested(cr *qubershipv1.PatroniCore) (bool, error) {
-	if patroni.IsDrPermanentSlotEnabled(cr) || cr.Annotations[patroni.DrPermanentSlotAnnotation] == "" {
+func (ph *PatroniHelper) DrSlotRemovalRequested(cr *qubershipv1.PatroniCore, managedSlot string) (bool, error) {
+	if patroni.IsDrPermanentSlotEnabled(cr) || managedSlot == "" {
 		return false, nil
 	}
 	// The typed bool cannot distinguish an explicit false from an older manifest that omits the field.
@@ -115,8 +128,7 @@ func (ph *PatroniHelper) DrSlotRemovalRequested(cr *qubershipv1.PatroniCore) (bo
 	if err := ph.kubeClient.Get(context.TODO(), client.ObjectKeyFromObject(cr), current); err != nil {
 		return false, err
 	}
-	if current.GetUID() != cr.UID || current.GetGeneration() != cr.Generation ||
-		current.GetAnnotations()[patroni.DrPermanentSlotAnnotation] != cr.Annotations[patroni.DrPermanentSlotAnnotation] {
+	if current.GetUID() != cr.UID || current.GetGeneration() != cr.Generation {
 		return false, fmt.Errorf("PatroniCore changed during DR slot reconciliation")
 	}
 	enabled, present, err := unstructured.NestedBool(current.Object, "spec", "patroni", "drPermanentSlot")

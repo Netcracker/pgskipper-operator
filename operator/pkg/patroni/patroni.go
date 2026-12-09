@@ -41,10 +41,9 @@ import (
 )
 
 const (
-	DrPermanentSlotAnnotation = "netcracker.com/dr-permanent-slot"
-	SlotTypePhysical          = "physical"
-	slotTypeUnknown           = "unknown"
-	configRequestTimeout      = time.Minute
+	SlotTypePhysical     = "physical"
+	slotTypeUnknown      = "unknown"
+	configRequestTimeout = time.Minute
 )
 
 var (
