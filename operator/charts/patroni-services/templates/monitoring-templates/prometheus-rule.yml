@@ -427,7 +427,7 @@ spec:
         severity: high
         namespace: {{ .Release.Namespace }}
         service: {{ .Release.Name }}
-{{- if .Values.postgresExporter.install }}
+{{- if (default dict .Values.postgresExporter).install }}
     - alert: PostgreSQL the percentage of transaction ID space used out
       annotations:
         description: The percentage of transaction ID space used out
@@ -443,7 +443,7 @@ spec:
       annotations:
         description: The replication slot wal size is more than allowed threshold in MB
         summary: The replication slot wal size is more than allowed threshold in MB
-      expr: pg_replicaiton_slots_monitoring_retained_wal{namespace="{{ .Release.Namespace }}"} / 1024 / 1024 > {{ default "1024" .Values.postgresExporter.prometheusRules.maxReplicationSlotWalSizeThreshold }}
+      expr: pg_replicaiton_slots_monitoring_retained_wal{namespace="{{ .Release.Namespace }}"} / 1024 / 1024 > {{ default "1024" (dig "prometheusRules" "maxReplicationSlotWalSizeThreshold" "" .Values.postgresExporter) }}
       for: {{ default "3m" .Values.metricCollector.prometheusRules.alertDelay }}
       labels:
         severity: high

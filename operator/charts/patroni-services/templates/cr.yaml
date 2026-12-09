@@ -225,7 +225,7 @@ spec:
   postgresExporter:
     install: true
     uri: {{ include "postgres-exporter.dataSourceURI" . }}
-{{- if .Values.postgresExporter.customQueries.enabled }}
+{{- if dig "customQueries" "enabled" false .Values.postgresExporter }}
     customQueries:
 {{ toYaml .Values.postgresExporter.customQueries | indent 6 }}
 {{- end }}
