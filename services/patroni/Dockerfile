@@ -139,25 +139,16 @@ RUN wget https://github.com/zubkov-andrei/pg_profile/releases/download/4.16/pg_p
     rm -rf pg_profile--4.16.tar.gz
 
 # Install pgsentinel and pg_dbms_stats
-RUN if [ "$PG_VERSION" -ge 19 ]; then \
-        apt-get update && apt-get install -y postgresql-$PG_VERSION-pgsentinel; \
-    else \
-        apt-get update && apt-get install -y git make gcc && \
-        git clone https://github.com/pgsentinel/pgsentinel.git && \
-        cd pgsentinel && \
-        git checkout 145e73f738821b1fe36575c728635dd7aba26a6a && \
-        cd src && make install && \
-        cd ../.. && \
-        if [ "$PG_VERSION" -lt 18 ]; then \
-            git clone --depth 1 --branch REL14_0 https://github.com/ossc-db/pg_dbms_stats.git && \
-            cd pg_dbms_stats && sed -i 's/$(MAJORVERSION)/14/g' Makefile && \
-            make install && \
-            cd .. ; \
-        else \
-            echo "Skipping pg_dbms_stats: not supported on PostgreSQL $PG_VERSION"; \
-        fi && \
+RUN apt-get update && \
+    apt-get install -y postgresql-$PG_VERSION-pgsentinel && \
+    if [ "$PG_VERSION" -lt 18 ]; then \
+        apt-get install -y git make gcc && \
+        git clone --depth 1 --branch REL14_0 https://github.com/ossc-db/pg_dbms_stats.git && \
+        cd pg_dbms_stats && sed -i 's/$(MAJORVERSION)/14/g' Makefile && \
+        make install && \
+        cd / && \
         apt-get purge -y --auto-remove git make gcc && \
-        rm -rf pgsentinel; \
+        rm -rf pg_dbms_stats; \
     fi
 
 # Install credcheck extension
@@ -173,9 +164,10 @@ RUN cat /root/.pip/pip.conf
 # 1. Install pip dependencies
 # 2. Uninstall pip-managed setuptools, wheel, and jaraco
 # 3. Surgically delete system-managed setuptools and wheel folders (leaves pip intact)
-RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0 && \
-    python3 -m pip install psutil patroni[kubernetes,etcd] psycopg2==2.9.5 requests python-dateutil urllib3 six prettytable --no-cache && \
-    python3 -m pip uninstall -y jaraco.context setuptools wheel && \
+RUN python3 -m pip install -U --no-cache-dir --prefer-binary setuptools==82.0.1 wheel==0.47.0 && \
+    python3 -m pip install --no-cache-dir psutil 'patroni[kubernetes,etcd]' 'psycopg2-binary==2.9.13' requests \
+        python-dateutil urllib3 six prettytable && \
+    (python3 -m pip uninstall -y jaraco.context setuptools wheel || true) && \
     rm -rf /usr/local/lib/python3.10/dist-packages/setuptools* \
            /usr/local/lib/python3.10/dist-packages/wheel* \
            /usr/local/lib/python3.10/dist-packages/jaraco* \

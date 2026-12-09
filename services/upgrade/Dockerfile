@@ -1,7 +1,6 @@
 FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 
 USER root
-ARG PG_VERSION=15 # Default to 15 if not provided
 
 ENV LC_ALL=en_US.UTF-8 \
     LANG=en_US.UTF-8
@@ -17,7 +16,6 @@ RUN mkdir /properties && touch /properties/empty-conf.conf
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl gnupg
 
-# Configure PostgreSQL repositories
 # Configure PostgreSQL repositories
 RUN mkdir -p /etc/apt/keyrings && \
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \

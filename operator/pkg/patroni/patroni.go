@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -397,7 +398,7 @@ func updateStandbyClusterSettings(configMap *corev1.ConfigMap, settings interfac
 	return configMap, nil
 }
 
-func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error {
+func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string, pgVersion int64) error {
 	postgreSQLParams := map[string]interface{}{}
 	for _, param := range patroni.PostgreSQLParams {
 		param = strings.Replace(param, "=", ":", 1)
@@ -414,11 +415,8 @@ func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error
 		postgreSQLParams["password_encryption"] = constants.PasswordEncryption
 	}
 
-	if pgVersion := extractPostgresVersionFromImage(patroni.DockerImage); pgVersion >= 19 {
-
-		if _, isMapContainsKey := postgreSQLParams["md5_password_warnings"]; !isMapContainsKey {
-			postgreSQLParams["md5_password_warnings"] = "off"
-		}
+	if pgVersion > 0 {
+		setMd5PasswordWarnings(postgreSQLParams, pgVersion)
 	}
 
 	postgreSQL := map[string]interface{}{}
@@ -710,19 +708,22 @@ func UpdateKubernetesSettings(configMap *corev1.ConfigMap, labelValue string, co
 	return configMap, nil
 }
 
-func extractPostgresVersionFromImage(image string) int64 {
-	if image == "" {
-		return 0
+func ParseMajorVersion(version string) (int64, error) {
+	version = strings.TrimSpace(version)
+	match := regexp.MustCompile(`^(\d+)`).FindStringSubmatch(version)
+	if match == nil {
+		return 0, fmt.Errorf("cannot parse postgresql version %q", version)
 	}
-	imageName := image
-	if idx := strings.LastIndex(imageName, ":"); idx > strings.LastIndex(imageName, "/") {
-		imageName = imageName[:idx]
+	return strconv.ParseInt(match[1], 10, 64)
+}
+
+func setMd5PasswordWarnings(postgreSQLParams map[string]interface{}, pgVersion int64) {
+	if pgVersion < constants.Md5PasswordWarningsSupported {
+		return
 	}
-	parts := strings.Split(imageName, "-")
-	for _, part := range parts {
-		if version, err := strconv.ParseInt(strings.TrimSpace(part), 10, 64); err == nil && version >= 10 && version <= 100 {
-			return version
-		}
+	if _, isMapContainsKey := postgreSQLParams[constants.Md5PasswordWarnings]; isMapContainsKey {
+		logger.Info("MD5 password warnings property set by CR")
+		return
 	}
-	return 0
+	postgreSQLParams[constants.Md5PasswordWarnings] = "off"
 }
