@@ -558,7 +558,7 @@ func patroniConfigUrl(patroniUrl string) string {
 	return strings.TrimSuffix(patroniUrl, "/") + "/config"
 }
 
-func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error {
+func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string, pgVersion int64) error {
 	postgreSQLParams := map[string]interface{}{}
 	for _, param := range patroni.PostgreSQLParams {
 		param = strings.Replace(param, "=", ":", 1)
