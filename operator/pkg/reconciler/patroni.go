@@ -345,7 +345,8 @@ func (r *PatroniReconciler) Reconcile() error {
 		logger.Error("Failed to update Patroni Params, exiting", zap.Error(err))
 		return err
 	}
-	if err := patroni.UpdatePostgreSQLParams(patroniSpec, r.cluster.PatroniUrl); err != nil {
+	pgVersion := r.getPostgreSQLServerVersion()
+	if err := patroni.UpdatePostgreSQLParams(patroniSpec, r.cluster.PatroniUrl, pgVersion); err != nil {
 		logger.Error("Failed to update PostgreSQL Params, exiting", zap.Error(err))
 		return err
 	}
@@ -421,6 +422,26 @@ func (r *PatroniReconciler) Reconcile() error {
 		}
 	}
 	return nil
+}
+
+func (r *PatroniReconciler) getPostgreSQLServerVersion() int64 {
+	selectors := []map[string]string{
+		r.cluster.PatroniMasterSelectors,
+		r.cluster.PatroniReplicasSelector,
+	}
+	for _, selector := range selectors {
+		pods, err := r.helper.GetPodsByLabel(selector)
+		if err != nil {
+			continue
+		}
+		for _, pod := range pods.Items {
+			version := r.helper.GetPGVersionFromPod(pod.Name)
+			if majorVersion, err := patroni.ParseMajorVersion(version); err == nil {
+				return majorVersion
+			}
+		}
+	}
+	return 0
 }
 
 func (r *PatroniReconciler) processPatroniServices(cr *v1.PatroniCore, patroniSpec *v1.Patroni) error {

@@ -21,7 +21,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -396,7 +398,7 @@ func updateStandbyClusterSettings(configMap *corev1.ConfigMap, settings interfac
 	return configMap, nil
 }
 
-func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error {
+func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string, pgVersion int64) error {
 	postgreSQLParams := map[string]interface{}{}
 	for _, param := range patroni.PostgreSQLParams {
 		param = strings.Replace(param, "=", ":", 1)
@@ -411,6 +413,10 @@ func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error
 		logger.Info("Password encryption property set by CR")
 	} else {
 		postgreSQLParams["password_encryption"] = constants.PasswordEncryption
+	}
+
+	if pgVersion > 0 {
+		setMd5PasswordWarnings(postgreSQLParams, pgVersion)
 	}
 
 	postgreSQL := map[string]interface{}{}
@@ -700,4 +706,24 @@ func UpdateKubernetesSettings(configMap *corev1.ConfigMap, labelValue string, co
 
 	configMap.Data[configMapKey] = string(result)
 	return configMap, nil
+}
+
+func ParseMajorVersion(version string) (int64, error) {
+	version = strings.TrimSpace(version)
+	match := regexp.MustCompile(`^(\d+)`).FindStringSubmatch(version)
+	if match == nil {
+		return 0, fmt.Errorf("cannot parse postgresql version %q", version)
+	}
+	return strconv.ParseInt(match[1], 10, 64)
+}
+
+func setMd5PasswordWarnings(postgreSQLParams map[string]interface{}, pgVersion int64) {
+	if pgVersion < constants.Md5PasswordWarningsSupported {
+		return
+	}
+	if _, isMapContainsKey := postgreSQLParams[constants.Md5PasswordWarnings]; isMapContainsKey {
+		logger.Info("MD5 password warnings property set by CR")
+		return
+	}
+	postgreSQLParams[constants.Md5PasswordWarnings] = "off"
 }

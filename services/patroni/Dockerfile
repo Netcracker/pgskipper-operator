@@ -30,7 +30,34 @@ COPY ./scripts/postgresql.conf /tmp/postgresql.conf
 COPY ./scripts/fix_permission.sh /usr/libexec/fix-permissions
 COPY ./scripts/* /
 
-RUN echo "deb [trusted=yes] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" >> /etc/apt/sources.list.d/pgdg.list
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg && \
+    mkdir -p /etc/apt/keyrings && \
+    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        -o /etc/apt/keyrings/pgdg.asc && \
+    pgdg_fingerprint=$(gpg --show-keys --with-colons /etc/apt/keyrings/pgdg.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+    test "$pgdg_fingerprint" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" && \
+    echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
+    > /etc/apt/sources.list.d/pgdg.list && \
+    if [ "$PG_VERSION" -ge 19 ]; then \
+        curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.asc && \
+        fingerprint=$(gpg --show-keys --with-colons /tmp/pigsty.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+        test "$fingerprint" = "9592A7BC7A682E7333376E09E7935D8DB9BD8B20" && \
+        gpg --batch --dearmor -o /etc/apt/keyrings/pigsty.gpg /tmp/pigsty.asc && \
+        chmod 0644 /etc/apt/keyrings/pigsty.gpg && \
+        echo "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
+        > /etc/apt/sources.list.d/pigsty.list && \
+        printf '%s\n' \
+        'Package: *' \
+        'Pin: origin repo.pigsty.io' \
+        'Pin-Priority: 100' \
+        '' \
+        'Package: postgresql-19-pgnodemx postgresql-19-decoderbufs' \
+        'Pin: origin repo.pigsty.io' \
+        'Pin-Priority: 500' \
+        > /etc/apt/preferences.d/pigsty && \
+        rm -f /tmp/pigsty.asc; \
+    fi
 
 RUN ls -la /etc/apt/
 
@@ -86,12 +113,13 @@ RUN apt-get --no-install-recommends install -y \
     mkdir -p /var/spool/pgbackrest
 
 ARG DEBIAN_FRONTEND=noninteractive
-RUN apt-get --no-install-recommends install -y postgresql-$PG_VERSION postgresql-contrib-$PG_VERSION postgresql-server-dev-$PG_VERSION postgresql-plpython3-$PG_VERSION postgresql-$PG_VERSION-hypopg postgresql-$PG_VERSION-powa postgresql-$PG_VERSION-orafce\
+
+RUN apt-get update && \
+    apt-get --no-install-recommends install -y postgresql-$PG_VERSION postgresql-contrib-$PG_VERSION postgresql-server-dev-$PG_VERSION postgresql-plpython3-$PG_VERSION postgresql-$PG_VERSION-hypopg postgresql-$PG_VERSION-powa postgresql-$PG_VERSION-orafce\
     hostname gettext jq vim \
     postgresql-$PG_VERSION-cron postgresql-$PG_VERSION-repack postgresql-$PG_VERSION-pgaudit postgresql-$PG_VERSION-pg-stat-kcache postgresql-$PG_VERSION-pg-qualstats postgresql-$PG_VERSION-set-user postgresql-$PG_VERSION-postgis \
     postgresql-$PG_VERSION-pg-wait-sampling postgresql-$PG_VERSION-pg-track-settings postgresql-$PG_VERSION-pg-hint-plan postgresql-$PG_VERSION-pgnodemx postgresql-$PG_VERSION-decoderbufs postgresql-$PG_VERSION-pglogical postgresql-$PG_VERSION-pgvector \
     postgresql-$PG_VERSION-pg-failover-slots
-
 
 # Install LDAP utilities including openldap-clients and necessary libraries
 RUN apt-get update && apt-get install -y \
@@ -106,32 +134,31 @@ RUN localedef -i en_US -f UTF-8 en_US.UTF-8 && \
     localedef -i es_PE -f UTF-8 es_PE.UTF-8 && \
     localedef -i es_ES -f UTF-8 es_ES.UTF-8
 
-RUN wget https://github.com/zubkov-andrei/pg_profile/releases/download/4.8/pg_profile--4.8.tar.gz && \
-    tar -xzf pg_profile--4.8.tar.gz --directory $(pg_config --sharedir)/extension && \
-    rm -rf pg_profile--4.8.tar.gz
+RUN wget https://github.com/zubkov-andrei/pg_profile/releases/download/4.16/pg_profile--4.16.tar.gz && \
+    tar -xzf pg_profile--4.16.tar.gz --directory $(pg_config --sharedir)/extension && \
+    rm -rf pg_profile--4.16.tar.gz
 
 # Install pgsentinel and pg_dbms_stats
-RUN apt-get update && apt-get install -y git make gcc && \
-    git clone https://github.com/pgsentinel/pgsentinel.git && \
-    cd pgsentinel && \
-    git checkout 0218c2147daab0d2dbbf08433cb480163d321839 && \
-    cd src && make install && \
-    cd ../.. && \
+RUN apt-get update && \
+    apt-get install -y postgresql-$PG_VERSION-pgsentinel && \
     if [ "$PG_VERSION" -lt 18 ]; then \
+        apt-get install -y git make gcc && \
         git clone --depth 1 --branch REL14_0 https://github.com/ossc-db/pg_dbms_stats.git && \
         cd pg_dbms_stats && sed -i 's/$(MAJORVERSION)/14/g' Makefile && \
         make install && \
-        cd .. ; \
-    else \
-        echo "Skipping pg_dbms_stats: not supported on PostgreSQL $PG_VERSION"; \
-    fi && \
-    apt-get purge -y --auto-remove git make gcc && \
-    rm -rf pgsentinel
+        cd / && \
+        apt-get purge -y --auto-remove git make gcc && \
+        rm -rf pg_dbms_stats; \
+    fi
 
 # Install credcheck extension
-RUN apt-get update && apt-get install -y postgresql-$PG_VERSION-credcheck
+RUN apt-get update && \
+    apt-get install -y postgresql-${PG_VERSION}-credcheck && \
+    rm -rf /var/lib/apt/lists/*
 
-RUN apt-get install -y alien vmtouch openssh-server
+RUN apt-get update && \
+    apt-get install -y alien vmtouch openssh-server && \
+    rm -rf /var/lib/apt/lists/*
 
 RUN cat /root/.pip/pip.conf
 # 1. Install pip dependencies
@@ -148,7 +175,11 @@ RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0 && \
            /usr/lib/python3/dist-packages/wheel*
 
 # Explicitly install patched libaom3 version
-RUN apt-get --no-install-recommends install -y libaom3=3.3.0-1ubuntu0.1 || apt-get --no-install-recommends install -y libaom3
+RUN apt-get update && \
+    (apt-get --no-install-recommends install -y libaom3=3.3.0-1ubuntu0.1 || \
+     apt-get --no-install-recommends install -y libaom3) && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN mv /var/lib/postgresql /var/lib/pgsql
 
 RUN sed -i "s/postgres:!/postgres:*/" /etc/shadow && \

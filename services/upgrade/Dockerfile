@@ -12,7 +12,38 @@ RUN mkdir -p /var/lib/pgsql/data/ && mkdir -p /var/lib/pgsql/tmp_data/
 # fix for non-ha
 RUN mkdir /properties && touch /properties/empty-conf.conf
 
-RUN echo "deb [trusted=yes] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" >> /etc/apt/sources.list.d/pgdg.list
+# Install prerequisites for repository GPG validation
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends ca-certificates curl gnupg
+
+# Configure PostgreSQL repositories
+RUN mkdir -p /etc/apt/keyrings && \
+    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+        -o /etc/apt/keyrings/pgdg.asc && \
+    pgdg_fingerprint=$(gpg --show-keys --with-colons /etc/apt/keyrings/pgdg.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+    test "$pgdg_fingerprint" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" && \
+    chmod 0644 /etc/apt/keyrings/pgdg.asc && \
+    echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
+    > /etc/apt/sources.list.d/pgdg.list && \
+    curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.asc && \
+    pigsty_fingerprint=$(gpg --show-keys --with-colons /tmp/pigsty.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
+    test "$pigsty_fingerprint" = "9592A7BC7A682E7333376E09E7935D8DB9BD8B20" && \
+    gpg --batch --dearmor \
+        -o /etc/apt/keyrings/pigsty.gpg \
+        /tmp/pigsty.asc && \
+    chmod 0644 /etc/apt/keyrings/pigsty.gpg && \
+    rm -f /tmp/pigsty.asc && \
+    echo "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
+    > /etc/apt/sources.list.d/pigsty.list && \
+    printf '%s\n' \
+    'Package: *' \
+    'Pin: origin repo.pigsty.io' \
+    'Pin-Priority: 100' \
+    '' \
+    'Package: postgresql-19-pgnodemx postgresql-19-decoderbufs' \
+    'Pin: origin repo.pigsty.io' \
+    'Pin-Priority: 500' \
+    > /etc/apt/preferences.d/pigsty
 RUN ls -la /etc/apt/
 RUN apt-get -y update
 RUN apt-get -o DPkg::Options::="--force-confnew" -y dist-upgrade
@@ -44,13 +75,15 @@ RUN apt-get --no-install-recommends install -y \
      postgresql-16 postgresql-server-dev-16 \
      postgresql-17 postgresql-server-dev-17 \
      postgresql-18 postgresql-server-dev-18 \
+     postgresql-19 postgresql-server-dev-19 \
      postgresql-12-pg-track-settings postgresql-12-pg-wait-sampling postgresql-12-cron postgresql-12-set-user postgresql-12-pg-stat-kcache postgresql-12-pgaudit postgresql-12-pg-qualstats postgresql-12-hypopg postgresql-12-powa \
      postgresql-13-pg-track-settings postgresql-13-pg-wait-sampling postgresql-13-cron postgresql-13-set-user postgresql-13-pg-stat-kcache postgresql-13-pgaudit postgresql-13-pg-qualstats postgresql-13-hypopg postgresql-13-powa \
      postgresql-14-pg-track-settings postgresql-14-pg-wait-sampling postgresql-14-cron postgresql-14-set-user postgresql-14-postgis postgresql-14-pg-stat-kcache postgresql-14-pgaudit postgresql-14-pg-qualstats postgresql-14-hypopg postgresql-14-powa postgresql-14-pg-hint-plan postgresql-14-pgnodemx postgresql-14-decoderbufs \
      postgresql-15-pg-track-settings postgresql-15-pg-wait-sampling postgresql-15-cron postgresql-15-set-user postgresql-15-postgis postgresql-15-pg-stat-kcache postgresql-15-pgaudit postgresql-15-pg-qualstats postgresql-15-hypopg postgresql-15-powa postgresql-15-pg-hint-plan postgresql-15-pgnodemx postgresql-15-decoderbufs postgresql-15-pgsentinel postgresql-15-pglogical postgresql-15-pgvector postgresql-15-pg-failover-slots \
      postgresql-16-pg-track-settings postgresql-16-pg-wait-sampling postgresql-16-cron postgresql-16-set-user postgresql-16-postgis postgresql-16-pg-stat-kcache postgresql-16-pgaudit postgresql-16-pg-qualstats postgresql-16-hypopg postgresql-16-powa postgresql-16-pg-hint-plan postgresql-16-pgnodemx postgresql-16-decoderbufs postgresql-16-pgsentinel postgresql-16-pglogical postgresql-16-pgvector postgresql-16-pg-failover-slots \
      postgresql-17-pg-track-settings postgresql-17-pg-wait-sampling postgresql-17-cron postgresql-17-set-user postgresql-17-postgis postgresql-17-pg-stat-kcache postgresql-17-pgaudit postgresql-17-pg-qualstats postgresql-17-hypopg postgresql-17-powa postgresql-17-pg-hint-plan postgresql-17-pgnodemx postgresql-17-decoderbufs postgresql-17-pgsentinel postgresql-17-pglogical postgresql-17-pgvector postgresql-17-pg-failover-slots \
-     postgresql-18-pg-track-settings postgresql-18-pg-wait-sampling postgresql-18-cron postgresql-18-set-user postgresql-18-postgis postgresql-18-pg-stat-kcache postgresql-18-pgaudit postgresql-18-pg-qualstats postgresql-18-hypopg postgresql-18-powa postgresql-18-pg-hint-plan postgresql-18-pgnodemx postgresql-18-decoderbufs postgresql-18-pgsentinel postgresql-18-pglogical postgresql-18-pgvector postgresql-18-pg-failover-slots
+     postgresql-18-pg-track-settings postgresql-18-pg-wait-sampling postgresql-18-cron postgresql-18-set-user postgresql-18-postgis postgresql-18-pg-stat-kcache postgresql-18-pgaudit postgresql-18-pg-qualstats postgresql-18-hypopg postgresql-18-powa postgresql-18-pg-hint-plan postgresql-18-pgnodemx postgresql-18-decoderbufs postgresql-18-pgsentinel postgresql-18-pglogical postgresql-18-pgvector postgresql-18-pg-failover-slots \
+     postgresql-19-pg-track-settings postgresql-19-pg-wait-sampling postgresql-19-cron postgresql-19-set-user postgresql-19-postgis postgresql-19-pg-stat-kcache postgresql-19-pgaudit postgresql-19-pg-qualstats postgresql-19-hypopg postgresql-19-powa postgresql-19-pg-hint-plan postgresql-19-pgnodemx postgresql-19-decoderbufs postgresql-19-pgsentinel postgresql-19-pglogical postgresql-19-pgvector postgresql-19-pg-failover-slots 
 RUN apt-get --no-install-recommends install -y libproj-dev libgdal30 libgeos3.10.2 libgeotiff5 libsfcgal1
 
 RUN localedef -i en_US -f UTF-8 en_US.UTF-8 && \

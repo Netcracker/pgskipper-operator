@@ -175,7 +175,11 @@ function main() {
 
   log_info "version of pgsql server is: ${version}"
 
-  if python -c "import sys; sys.exit(0 if float("${version}") >= 18.0 else 1)"; then
+  if python -c "import sys; sys.exit(0 if float("${version}") >= 19.0 else 1)"; then
+    log_info "Using pgsql 19 bins for pg_basebackup"
+    PG_BASEBACKUP="/usr/lib/postgresql/19/bin/pg_basebackup"
+    BACKUP_NAME="pg_backup_$(basename ${BACKUP_ID}).tar.gz"
+  elif python -c "import sys; sys.exit(0 if 18.0 <= float("${version}") < 19.0 else 1)"; then
     log_info "Using pgsql 18 bins for pg_basebackup"
     PG_BASEBACKUP="/usr/lib/postgresql/18/bin/pg_basebackup"
     BACKUP_NAME="pg_backup_$(basename ${BACKUP_ID}).tar.gz"
