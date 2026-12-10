@@ -269,7 +269,8 @@ func (rm *ResourceManager) GetPodLogs(pod *corev1.Pod, container string, tailLin
 }
 
 // LogPodOutput writes the last tailLines lines of every container in the pod
-// to the operator log, one entry per line, so the output stays readable in JSON logs.
+// to stdout as one plain-text block between JSON start and end entries.
+// The JSON encoder escapes line breaks, so the block bypasses the logger.
 func (rm *ResourceManager) LogPodOutput(pod *corev1.Pod, tailLines int64) {
 	for _, container := range pod.Spec.Containers {
 		logs, err := rm.GetPodLogs(pod, container.Name, tailLines)
@@ -278,9 +279,7 @@ func (rm *ResourceManager) LogPodOutput(pod *corev1.Pod, tailLines int64) {
 			continue
 		}
 		logger.Info(fmt.Sprintf("Start of logs of container %s in pod %s (last %d lines)", container.Name, pod.Name, tailLines))
-		for _, line := range strings.Split(strings.TrimRight(logs, "\n"), "\n") {
-			logger.Info(line, zap.String("pod", pod.Name), zap.String("container", container.Name))
-		}
+		_, _ = fmt.Fprintln(os.Stdout, strings.TrimRight(logs, "\n"))
 		logger.Info(fmt.Sprintf("End of logs of container %s in pod %s", container.Name, pod.Name))
 	}
 }
