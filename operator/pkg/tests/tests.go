@@ -87,6 +87,7 @@ func (r *Creator) CreateTestsPods() error {
 			}
 		case "Failed":
 			{
+				r.helper.LogPodOutput(integrationTestsPod, helper.TestsPodLogTailLines)
 				return &deployerrors.TestsError{Msg: "Tests pod ended with an error."}
 			}
 		case "Running":

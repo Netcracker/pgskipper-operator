@@ -16,13 +16,20 @@ package helper
 
 import (
 	"context"
+	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -73,4 +80,68 @@ func TestUpdatePGServiceKeepsLabelsOfChartDeployedService(t *testing.T) {
 	if got := operator.Labels["app.kubernetes.io/managed-by"]; got != "operator" {
 		t.Errorf("operator-managed service managed-by label = %q, want %q", got, "operator")
 	}
+}
+
+func TestLogPodOutputPrintsLogsAsOneMultilineBlock(t *testing.T) {
+	const podLogs = "==============================================================================\n" +
+		"Check Installation Patroni                                            | FAIL |\n" +
+		"Expected 3 replicas, got 2\n"
+
+	var gotPath, gotQuery string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotQuery = r.URL.Path, r.URL.RawQuery
+		_, _ = io.WriteString(w, podLogs)
+	}))
+	defer server.Close()
+
+	clientSet, err := kubernetes.NewForConfig(&rest.Config{Host: server.URL})
+	if err != nil {
+		t.Fatalf("create clientset: %v", err)
+	}
+	rm := &ResourceManager{kubeClientSet: clientSet}
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "integration-robot-tests", Namespace: "pgskipper"},
+		Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "patroni-robot-tests"}}},
+	}
+
+	stdout := captureStdout(t, func() { rm.LogPodOutput(pod, TestsPodLogTailLines) })
+
+	if want := "/api/v1/namespaces/pgskipper/pods/integration-robot-tests/log"; gotPath != want {
+		t.Errorf("request path = %q, want %q", gotPath, want)
+	}
+	query, err := url.ParseQuery(gotQuery)
+	if err != nil {
+		t.Fatalf("parse query %q: %v", gotQuery, err)
+	}
+	if got := query.Get("container"); got != "patroni-robot-tests" {
+		t.Errorf("container query = %q, want %q", got, "patroni-robot-tests")
+	}
+	if got := query.Get("tailLines"); got != "1000" {
+		t.Errorf("tailLines query = %q, want %q", got, "1000")
+	}
+	if stdout != podLogs {
+		t.Errorf("stdout = %q, want %q", stdout, podLogs)
+	}
+}
+
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("create pipe: %v", err)
+	}
+	original := os.Stdout
+	os.Stdout = w
+	defer func() { os.Stdout = original }()
+
+	fn()
+
+	if err := w.Close(); err != nil {
+		t.Fatalf("close pipe writer: %v", err)
+	}
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("read captured stdout: %v", err)
+	}
+	return string(out)
 }
