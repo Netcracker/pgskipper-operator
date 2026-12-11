@@ -139,17 +139,22 @@ RUN wget https://github.com/zubkov-andrei/pg_profile/releases/download/4.16/pg_p
     rm -rf pg_profile--4.16.tar.gz
 
 # Install pgsentinel and pg_dbms_stats
-RUN apt-get update && \
-    apt-get install -y postgresql-$PG_VERSION-pgsentinel && \
+RUN apt-get update && apt-get install -y git make gcc && \
+    git clone https://github.com/pgsentinel/pgsentinel.git && \
+    cd pgsentinel && \
+    git checkout 145e73f738821b1fe36575c728635dd7aba26a6a && \
+    cd src && make install && \
+    cd ../.. && \
     if [ "$PG_VERSION" -lt 18 ]; then \
-        apt-get install -y git make gcc && \
         git clone --depth 1 --branch REL14_0 https://github.com/ossc-db/pg_dbms_stats.git && \
         cd pg_dbms_stats && sed -i 's/$(MAJORVERSION)/14/g' Makefile && \
         make install && \
-        cd / && \
-        apt-get purge -y --auto-remove git make gcc && \
-        rm -rf pg_dbms_stats; \
-    fi
+        cd .. ; \
+    else \
+        echo "Skipping pg_dbms_stats: not supported on PostgreSQL $PG_VERSION"; \
+    fi && \
+    apt-get purge -y --auto-remove git make gcc && \
+    rm -rf pgsentinel
 
 # Install credcheck extension
 RUN apt-get update && \
