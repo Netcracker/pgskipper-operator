@@ -31,9 +31,12 @@ import (
 	pgClient "github.com/Netcracker/pgskipper-operator/pkg/client"
 	"github.com/Netcracker/pgskipper-operator/pkg/patroni"
 	"github.com/Netcracker/pgskipper-operator/pkg/util"
+	"github.com/jackc/pgx/v5"
 	"github.com/pkg/errors"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -52,6 +55,44 @@ var (
 type PatroniHelper struct {
 	ResourceManager
 	cr qubershipv1.PatroniCore
+}
+
+const drSlotNameKey = "slotName"
+
+func (ph *PatroniHelper) GetDrSlotConfigMap(cr *qubershipv1.PatroniCore) (*corev1.ConfigMap, string, error) {
+	key := client.ObjectKey{Namespace: cr.Namespace, Name: cr.Name + "-dr-slot"}
+	cm := &corev1.ConfigMap{}
+	err := ph.kubeClient.Get(context.TODO(), key, cm)
+	if apierrors.IsNotFound(err) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("cannot read DR slot ConfigMap %s: %w", key, err)
+	}
+	slotName := cm.Data[drSlotNameKey]
+	if slotName == "" {
+		return nil, "", fmt.Errorf("DR slot ConfigMap %s is missing %s", key, drSlotNameKey)
+	}
+	return cm, slotName, nil
+}
+
+func (ph *PatroniHelper) CreateDrSlotConfigMap(cr *qubershipv1.PatroniCore, slotName string) error {
+	cm := &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Namespace: cr.Namespace, Name: cr.Name + "-dr-slot"},
+		Data:       map[string]string{drSlotNameKey: slotName},
+	}
+	if err := ph.kubeClient.Create(context.TODO(), cm); err != nil {
+		return fmt.Errorf("cannot create DR slot ConfigMap %s: %w", client.ObjectKeyFromObject(cm), err)
+	}
+	return nil
+}
+
+func (ph *PatroniHelper) DeleteDrSlotConfigMap(cm *corev1.ConfigMap) error {
+	preconditions := client.Preconditions{UID: &cm.UID, ResourceVersion: &cm.ResourceVersion}
+	if err := ph.kubeClient.Delete(context.TODO(), cm, preconditions); err != nil && !apierrors.IsNotFound(err) {
+		return fmt.Errorf("cannot delete DR slot ConfigMap %s: %w", client.ObjectKeyFromObject(cm), err)
+	}
+	return nil
 }
 
 func GetPatroniHelper() *PatroniHelper {
@@ -75,6 +116,45 @@ func (ph *PatroniHelper) UpdatePatroniCore(service *qubershipv1.PatroniCore) err
 		return err
 	}
 	return nil
+}
+
+func (ph *PatroniHelper) DrSlotRemovalRequested(cr *qubershipv1.PatroniCore, managedSlot string) (bool, error) {
+	if patroni.IsDrPermanentSlotEnabled(cr) || managedSlot == "" {
+		return false, nil
+	}
+	// The typed bool cannot distinguish an explicit false from an older manifest that omits the field.
+	current := &unstructured.Unstructured{}
+	current.SetGroupVersionKind(qubershipv1.GroupVersion.WithKind("PatroniCore"))
+	if err := ph.kubeClient.Get(context.TODO(), client.ObjectKeyFromObject(cr), current); err != nil {
+		return false, err
+	}
+	if current.GetUID() != cr.UID || current.GetGeneration() != cr.Generation {
+		return false, fmt.Errorf("PatroniCore changed during DR slot reconciliation")
+	}
+	enabled, present, err := unstructured.NestedBool(current.Object, "spec", "patroni", "drPermanentSlot")
+	return present && !enabled, err
+}
+
+func (ph *PatroniHelper) GetReplicationSlotState(pgHost string, slotName string) (exists, active bool, err error) {
+	pgC := pgClient.GetPostgresClient(pgHost)
+	if pgC == nil {
+		return false, false, fmt.Errorf("cannot connect to PostgreSQL at %s: client is not initialized", pgHost)
+	}
+	conn, err := pgC.GetConnection()
+	if err != nil {
+		return false, false, fmt.Errorf("cannot connect to PostgreSQL at %s: %w", pgHost, err)
+	}
+	defer conn.Release()
+
+	err = conn.QueryRow(context.Background(),
+		"select active from pg_replication_slots where slot_name = $1", slotName).Scan(&active)
+	if genericerror.Is(err, pgx.ErrNoRows) {
+		return false, false, nil
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("cannot read replication slot %q: %w", slotName, err)
+	}
+	return true, active, nil
 }
 
 func (ph *PatroniHelper) AddNameAndUID(name string, uid types.UID, kind string) error {
@@ -523,16 +603,22 @@ func (ph *PatroniHelper) CreatePgAdminRole(pgHost string) error {
 }
 
 func (ph *PatroniHelper) AddStandbyClusterConfigurationConfigMap(patroniUrl string) error {
-	logger.Info("Add standby cluster configuration in patroni config map")
-	logger.Info(fmt.Sprintf("Going to Patroni API url: %s", patroniUrl))
-	standbyClusterParm := map[string]interface{}{
-		"standby_cluster": ph.getStandbyClusterConfigurationFromSiteManager(),
-	}
-	if err := patroni.UpdatePatroniConfig(standbyClusterParm, patroniUrl); err != nil {
-		logger.Error("Failed to update patroni config, exiting", zap.Error(err))
+	cr, err := ph.GetPostgresServiceCR()
+	if err != nil {
 		return err
 	}
-	return nil
+	coreCr, err := ph.GetPatroniCoreCR()
+	if err != nil {
+		return err
+	}
+	if cr.Spec == nil || cr.Spec.SiteManager == nil || cr.Spec.SiteManager.ActiveClusterHost == "" {
+		return fmt.Errorf("missing Site Manager active cluster host")
+	}
+	if coreCr.Spec == nil || coreCr.Spec.Patroni == nil {
+		return fmt.Errorf("missing PatroniCore configuration")
+	}
+	site := cr.Spec.SiteManager
+	return patroni.UpdateStandbyClusterConfiguration(coreCr, site.ActiveClusterHost, site.ActiveClusterPort, patroniUrl, false)
 }
 
 func (ph *PatroniHelper) ClearStandbyClusterConfigurationConfigMap(patroniUrl string) error {
@@ -543,18 +629,6 @@ func (ph *PatroniHelper) ClearStandbyClusterConfigurationConfigMap(patroniUrl st
 	if err := patroni.UpdatePatroniConfig(emptyStandbyClusterParm, patroniUrl); err != nil {
 		logger.Error("Failed to update patroni config, exiting", zap.Error(err))
 		return err
-	}
-	return nil
-}
-
-func (ph *PatroniHelper) getStandbyClusterConfigurationFromSiteManager() map[string]interface{} {
-	if cr, err := ph.GetPostgresServiceCR(); err == nil {
-		if coreCr, err := ph.GetPatroniCoreCR(); err == nil {
-			host := cr.Spec.SiteManager.ActiveClusterHost
-			port := cr.Spec.SiteManager.ActiveClusterPort
-			return patroni.GetStandbyClusterConfigurationWithHost(coreCr, host, port)
-		}
-		return nil
 	}
 	return nil
 }
