@@ -8,7 +8,7 @@ require (
 	github.com/prometheus/client_model v0.6.3
 	github.com/prometheus/common v0.74.0
 	github.com/twmb/franz-go v1.22.4
-	github.com/twmb/franz-go/pkg/kmsg v1.15.2
+	github.com/twmb/franz-go/pkg/kmsg v1.15.3
 	go.uber.org/zap v1.28.0
 	k8s.io/api v0.37.3
 	k8s.io/apimachinery v0.37.3
