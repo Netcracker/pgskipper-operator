@@ -1824,7 +1824,7 @@
           "id": 1105,
           "type": "timeseries",
           "title": "Memory Breakdown",
-          "description": "Breakup of PostgreSQL pod memory usage (ITDPL-131799).\n\n- RSS: anonymous process memory (true PG process RAM)\n- Page Cache: OS file cache (often large even when idle; reclaimable under pressure)\n- Mapped Files: memory-mapped DB/files\n- Active/Inactive File: page-cache age classes\n- Shared Buffers / Shared Memory Size: PostgreSQL configured allocations (settings, not live usage)\n- Working Set / Limit: kubelet working set and container memory limit",
+          "description": "Breakdown of PostgreSQL pod memory usage.\n\n- RSS: anonymous process memory (true PG process RAM)\n- Page Cache: OS file cache (often large even when idle; reclaimable under pressure)\n- Mapped Files: memory-mapped DB/files\n- Active/Inactive File: page-cache age classes\n- Shared Buffers / Shared Memory Size: PostgreSQL configured allocations (settings, not live usage)\n- Working Set / Limit: kubelet working set and container memory limit",
           "gridPos": {
             "x": 0,
             "y": 11,
