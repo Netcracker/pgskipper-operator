@@ -1,4 +1,7 @@
+# Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
+#   docker build --build-arg PIP_INDEX_URL=https://mirror.example.com/api/pypi/group/simple .
 FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+ARG PIP_INDEX_URL=https://pypi.org/simple
 
 USER root
 

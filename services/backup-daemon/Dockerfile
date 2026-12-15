@@ -1,5 +1,12 @@
 # checkov:skip=CKV_DOCKER_3: Backward compatibility
+# Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
+# GOSUMDB=off disables Go checksum database verification.
+#   docker build --build-arg GOPROXY=https://mirror.example.com/api/go \
+#                --build-arg GOSUMDB=off \
+#                --build-arg PIP_INDEX_URL=https://mirror.example.com/api/pypi/group/simple .
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
 
 ENV GO111MODULE=on
 
@@ -14,6 +21,7 @@ RUN go mod tidy
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o ./_output/bin/azure_restore ./cmd/main.go
 
 FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+ARG PIP_INDEX_URL=https://pypi.org/simple
 
 ENV PG_CLUSTER_NAME=common STORAGE_ROOT=/backup-storage EXTERNAL_STORAGE_ROOT=/external \
     LC_ALL=en_US.UTF-8 \
