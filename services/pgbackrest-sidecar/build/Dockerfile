@@ -1,6 +1,11 @@
+# Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
+# GOSUMDB=off disables Go checksum database verification and is the existing default.
+#   docker build --build-arg APK_REPO=https://mirror.example.com/alpine \
+#                --build-arg GOPROXY=https://mirror.example.com/api/go \
+#                --build-arg GOSUMDB=off .
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
-
-ENV GOSUMDB=off
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=off
 
 WORKDIR /workspace
 
@@ -22,11 +27,19 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o ./build/_output/
     -gcflags all=-trimpath=${GOPATH} -asmflags all=-trimpath=${GOPATH} ./main/main.go
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+ARG APK_REPO=""
 
 ENV USER=postgres \
     HOME=/home/pg
 
 COPY build/build-pgbackrest.sh /tmp/build-pgbackrest.sh
+
+RUN set -eu; \
+    if [ -n "$APK_REPO" ]; then \
+      alpine_release="$(cat /etc/alpine-release)"; \
+      apk_mirror="${APK_REPO%/}/v${alpine_release%.*}"; \
+      printf '%s\n' "$apk_mirror/main" "$apk_mirror/community" > /etc/apk/repositories; \
+    fi
 
 # Install build dependencies and runtime dependencies
 RUN apk add --update --no-cache \

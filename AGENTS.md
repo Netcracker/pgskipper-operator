@@ -63,7 +63,9 @@ make verify-helm  # Helm lint, template rendering, values schema validation
 
 - After changing Go or Python source, run `make verify` from repository root.
   Pass: command exits `0`; report any failed step and its output.
-- After a change under `operator/`, additionally run the operator tests:
+- After changing operator Go module code (`*.go`, `go.mod`, or `go.sum`),
+  additionally run the operator tests. Do not run them for changes limited to
+  Dockerfiles, Helm charts, or documentation:
 
 ```bash
 cd operator

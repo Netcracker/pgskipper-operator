@@ -1,6 +1,10 @@
+# Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
+# GOSUMDB=off disables Go checksum database verification and is the existing default.
+#   docker build --build-arg GOPROXY=https://mirror.example.com/api/go \
+#                --build-arg GOSUMDB=off .
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
-
-ENV GOSUMDB=off
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=off
 
 WORKDIR /workspace
 
