@@ -1,7 +1,8 @@
 # checkov:skip=CKV_DOCKER_3: Backward compatibility
 # Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
 # GOSUMDB=off disables Go checksum database verification.
-#   docker build --build-arg GOPROXY=https://mirror.example.com/api/go \
+#   docker build --build-arg APT_REPO=https://mirror.example.com/ubuntu \
+#                --build-arg GOPROXY=https://mirror.example.com/api/go \
 #                --build-arg GOSUMDB=off \
 #                --build-arg PIP_INDEX_URL=https://mirror.example.com/api/pypi/group/simple .
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
@@ -21,6 +22,7 @@ RUN go mod tidy
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o ./_output/bin/azure_restore ./cmd/main.go
 
 FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+ARG APT_REPO=""
 ARG PIP_INDEX_URL=https://pypi.org/simple
 
 ENV PG_CLUSTER_NAME=common STORAGE_ROOT=/backup-storage EXTERNAL_STORAGE_ROOT=/external \
@@ -32,6 +34,11 @@ COPY docker/pip.conf /root/.pip/pip.conf
 RUN echo "deb [trusted=yes] http://apt.postgresql.org/pub/repos/apt jammy-pgdg main" >> /etc/apt/sources.list.d/pgdg.list
 RUN cat /etc/apt/sources.list
 RUN ls -la /etc/apt/
+RUN set -eu; \
+    if [ -n "$APT_REPO" ]; then \
+      sed -i -E "s#https?://[A-Za-z0-9.-]*(archive|security)\.ubuntu\.com/ubuntu/?#${APT_REPO%/}/#g" \
+        /etc/apt/sources.list $(ls /etc/apt/sources.list.d/*.sources 2>/dev/null || true); \
+    fi
 RUN apt-get -y update
 RUN apt-get -o DPkg::Options::="--force-confnew" -y dist-upgrade
 RUN apt-get update && \

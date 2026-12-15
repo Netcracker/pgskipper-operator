@@ -1,6 +1,8 @@
 # Package mirror overrides for internal builds. `docker build .` without arguments is unchanged.
-#   docker build --build-arg PIP_INDEX_URL=https://mirror.example.com/api/pypi/group/simple .
+#   docker build --build-arg APT_REPO=https://mirror.example.com/ubuntu \
+#                --build-arg PIP_INDEX_URL=https://mirror.example.com/api/pypi/group/simple .
 FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+ARG APT_REPO=""
 ARG PIP_INDEX_URL=https://pypi.org/simple
 
 USER root
@@ -14,6 +16,12 @@ RUN mkdir -p /var/lib/pgsql/data/ && mkdir -p /var/lib/pgsql/tmp_data/
 
 # fix for non-ha
 RUN mkdir /properties && touch /properties/empty-conf.conf
+
+RUN set -eu; \
+    if [ -n "$APT_REPO" ]; then \
+      sed -i -E "s#https?://[A-Za-z0-9.-]*(archive|security)\.ubuntu\.com/ubuntu/?#${APT_REPO%/}/#g" \
+        /etc/apt/sources.list $(ls /etc/apt/sources.list.d/*.sources 2>/dev/null || true); \
+    fi
 
 # Install prerequisites for repository GPG validation
 RUN apt-get update && \
