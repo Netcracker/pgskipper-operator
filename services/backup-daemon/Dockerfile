@@ -1,5 +1,5 @@
 # checkov:skip=CKV_DOCKER_3: Backward compatibility
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS builder
 
 ENV GO111MODULE=on
 
