@@ -215,13 +215,6 @@ metrics:
     - catalog_xmin
     - restart_lsn
     description: the diff between restart lsn and current lsn
-  pg_replication_slot_inactive_seconds:
-    type: gauge
-    labels:
-    - slot_name
-    - database
-    - cluster_name
-    description: Duration of logical replication slot inactivity in seconds
   pg_replication_slot_active:
     type: gauge
     labels:
@@ -229,6 +222,13 @@ metrics:
     - database
     - cluster_name
     description: Activity status of logical replication slot (1 active, 0 inactive)
+  pg_replication_slot_confirmed_flush_lsn:
+    type: gauge
+    labels:
+    - slot_name
+    - database
+    - cluster_name
+    description: WAL position confirmed by the logical replication consumer, in bytes
   pg_replication_is_replica:
     type: gauge
     description: replication replica or master
@@ -1436,29 +1436,18 @@ queries:
     sql: SELECT slot_name, slot_type, active, active_pid, database, xmin, catalog_xmin,
       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS pg_replicaiton_slots_monitoring_retained_wal, restart_lsn
       FROM pg_replication_slots
-  pg_replication_slot_inactive_query:
-    databases:
-    - master
-    master: true
-    metrics:
-    - pg_replication_slot_inactive_seconds
-    sql: SELECT s.slot_name, s.database, current_setting('cluster_name') AS cluster_name,
-      CASE WHEN s.active THEN 0 ELSE EXTRACT(EPOCH FROM now() - (to_jsonb(s)->>'inactive_since')::timestamptz)
-      END AS pg_replication_slot_inactive_seconds FROM pg_replication_slots s
-      WHERE s.slot_type = 'logical' AND NOT s.temporary AND NOT pg_is_in_recovery()
-      AND current_setting('server_version_num')::int >= 170000 AND (s.active OR
-      (to_jsonb(s)->>'inactive_since') IS NOT NULL);
-
   pg_replication_slot_active_query:
     databases:
     - master
     master: true
     metrics:
     - pg_replication_slot_active
+    - pg_replication_slot_confirmed_flush_lsn
     sql: SELECT slot_name, database, current_setting('cluster_name') AS cluster_name,
-      CASE WHEN active THEN 1 ELSE 0 END AS pg_replication_slot_active
+      CASE WHEN active THEN 1 ELSE 0 END AS pg_replication_slot_active,
+      pg_wal_lsn_diff(confirmed_flush_lsn, '0/0') AS pg_replication_slot_confirmed_flush_lsn
       FROM pg_replication_slots WHERE slot_type = 'logical'
-      AND NOT temporary AND NOT pg_is_in_recovery() AND current_setting('server_version_num')::int < 170000;
+      AND NOT temporary AND NOT pg_is_in_recovery();
   pg_pash_query:
     databases:
     - master

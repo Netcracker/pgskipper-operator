@@ -585,7 +585,11 @@ ORDER BY restart_lsn;
 
 ## PostgreSQL logical replication slot inactive
 
-**Prometheus alerts:** `PostgreSQLLogicalReplicationSlotInactive`, `PostgreSQLLogicalReplicationSlotInactiveLegacy`. The first alert fires when a logical replication slot is inactive for more than 2 hours. The second alert is for PostgreSQL versions before 17 and fires when the slot activity status is `0` after 2 hours of observation.
+The `PostgreSQLLogicalReplicationSlotInactive` alert fires when Prometheus observes no activity or change in `confirmed_flush_lsn` for 2 hours. It applies to permanent logical replication slots on the primary.
+
+Prometheus requires valid readings for the slot now, in the 5 minutes ending 2 hours ago, and in at least 108 of the last 120 one-minute checks. An exporter or PostgreSQL restart preserves the slot's history if the namespace, cluster name, database, and slot name stay the same.
+
+A consumer that connects between scrapes can still trigger this alert if every scrape misses the connection and the consumer never advances `confirmed_flush_lsn`.
 
 ### Description
 
@@ -616,9 +620,9 @@ SELECT slot_name,
        slot_type,
        database,
        active,
-       (to_jsonb(s)->>'inactive_since')::timestamptz AS inactive_since,
+       confirmed_flush_lsn,
        pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS bytes_behind
-FROM pg_replication_slots s
+FROM pg_replication_slots
 WHERE slot_type = 'logical' AND NOT temporary
 ORDER BY restart_lsn;
 ```

@@ -463,22 +463,6 @@ spec:
 {{- if or (default dict .Values.queryExporter).install (default dict .Values.postgresExporter).install }}
     - alert: PostgreSQLLogicalReplicationSlotInactive
       annotations:
-        summary: PostgreSQL logical replication slot is inactive for more than 2 hours
-        description: |-
-          Cluster: {{ "{{ $labels.cluster_name }}" }}
-          PostgreSQL instance: {{ include "patroni.serviceName" . }}.{{ .Release.Namespace }}:5432
-          Namespace: {{ .Release.Namespace }}
-          Database: {{ "{{ $labels.database }}" }}
-          Slot: {{ "{{ $labels.slot_name }}" }}
-          Duration: {{ "{{ $value | humanizeDuration }}" }}
-      expr: pg_replication_slot_inactive_seconds{namespace="{{ .Release.Namespace }}"} > 7200
-      labels:
-        severity: high
-        namespace: {{ .Release.Namespace }}
-        service: {{ .Release.Name }}
-
-    - alert: PostgreSQLLogicalReplicationSlotInactiveLegacy
-      annotations:
         summary: PostgreSQL logical replication slot is inactive for 2 hours
         description: |-
           Cluster: {{ "{{ $labels.cluster_name }}" }}
@@ -488,10 +472,27 @@ spec:
           Slot: {{ "{{ $labels.slot_name }}" }}
           Duration: At least 2 hours of observed inactivity
       expr: |
-       max by (namespace, cluster_name, database, slot_name) (
-        pg_replication_slot_active{namespace="{{ .Release.Namespace }}"}
-       ) == 0
-      for: 2h
+        max by (namespace, cluster_name, database, slot_name) (
+          max_over_time(pg_replication_slot_active{namespace="{{ .Release.Namespace }}"}[2h])
+        ) == 0
+        and changes((
+          max by (namespace, cluster_name, database, slot_name) (
+            pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"} >= 0
+          )
+        )[2h:1m]) == 0
+        and count_over_time((
+          max by (namespace, cluster_name, database, slot_name) (
+            pg_replication_slot_active{namespace="{{ .Release.Namespace }}"} >= 0
+            and pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"} >= 0
+          )
+        )[2h:1m]) >= 108
+        and max by (namespace, cluster_name, database, slot_name) (
+          pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"} >= 0
+          and pg_replication_slot_active{namespace="{{ .Release.Namespace }}"} == 0
+        ) == max by (namespace, cluster_name, database, slot_name) (
+          max_over_time(pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"}[5m] offset 2h) >= 0
+          and max_over_time(pg_replication_slot_active{namespace="{{ .Release.Namespace }}"}[5m] offset 2h) >= 0
+        )
       labels:
         severity: high
         namespace: {{ .Release.Namespace }}
