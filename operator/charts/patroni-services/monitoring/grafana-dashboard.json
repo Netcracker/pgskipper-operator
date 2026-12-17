@@ -1395,7 +1395,7 @@
                 "uid": "$datasource"
               },
               "dsType": "influxdb",
-              "expr": "sum(rate(container_cpu_usage_seconds_total{image!=\"\", container!=\"POD\", namespace=\"$namespace\", pod=\"$namespace_pods\", cluster=~\"$cluster\"}[2m])) by (pod_name, container)",
+              "expr": "sum(rate(container_cpu_usage_seconds_total{image!=\"\", container!=\"POD\", namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", cluster=~\"$cluster\"}[2m])) by (pod_name, container)",
               "groupBy": [
                 {
                   "params": [
@@ -1465,7 +1465,7 @@
               "datasource": {
                 "uid": "$datasource"
               },
-              "expr": "kube_pod_container_resource_limits_cpu_cores{exported_namespace=\"$namespace\", exported_pod=\"$namespace_pods\", cluster=~\"$cluster\"}",
+              "expr": "kube_pod_container_resource_limits_cpu_cores{exported_namespace=\"$namespace\", exported_pod=~\"${namespace_pods:regex}\", cluster=~\"$cluster\"}",
               "hide": false,
               "interval": "",
               "legendFormat": "limit",
@@ -1664,7 +1664,7 @@
                 "uid": "$datasource"
               },
               "dsType": "influxdb",
-              "expr": "sum(container_memory_working_set_bytes{namespace=\"$namespace\", pod=\"$namespace_pods\", image!=\"\", container!=\"POD\", cluster=~\"$cluster\"}) by (pod_name)",
+              "expr": "sum(container_memory_working_set_bytes{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", cluster=~\"$cluster\"}) by (pod_name)",
               "groupBy": [
                 {
                   "params": [
@@ -1734,7 +1734,7 @@
                 "uid": "$datasource"
               },
               "dsType": "influxdb",
-              "expr": "sum(container_spec_memory_limit_bytes{image!=\"\", namespace=\"$namespace\", pod=\"$namespace_pods\", cluster=~\"$cluster\"}) by (pod_name)",
+              "expr": "sum(container_spec_memory_limit_bytes{image!=\"\", namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", cluster=~\"$cluster\"}) by (pod_name)",
               "groupBy": [
                 {
                   "params": [
@@ -1802,7 +1802,7 @@
               "datasource": {
                 "uid": "$datasource"
               },
-              "expr": "sum(container_memory_working_set_bytes{namespace=\"$namespace\", pod=\"$namespace_pods\", image!=\"\", container!=\"POD\", cluster=~\"$cluster\"}) by (pod_name)",
+              "expr": "sum(container_memory_working_set_bytes{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", cluster=~\"$cluster\"}) by (pod_name)",
               "interval": "",
               "legendFormat": "Memory Usage",
               "refId": "B"
@@ -1811,7 +1811,7 @@
               "datasource": {
                 "uid": "$datasource"
               },
-              "expr": "sum(container_memory_cache{namespace=\"$namespace\", pod=\"$namespace_pods\", image!=\"\", container!=\"POD\", cluster=~\"$cluster\"}) by (pod_name)",
+              "expr": "sum(container_memory_cache{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", cluster=~\"$cluster\"}) by (pod_name)",
               "interval": "",
               "legendFormat": "Memory Cache",
               "refId": "C"
@@ -1819,6 +1819,398 @@
           ],
           "title": "Memory Usage: $namespace_pods",
           "type": "timeseries"
+        },
+        {
+          "id": 1105,
+          "type": "timeseries",
+          "title": "Memory Breakdown",
+          "description": "Breakdown of PostgreSQL pod memory usage.\n\n- RSS: anonymous process memory (true PG process RAM)\n- Page Cache: OS file cache (often large even when idle; reclaimable under pressure)\n- Mapped Files: memory-mapped DB/files\n- Active/Inactive File: page-cache age classes\n- Shared Buffers / Shared Memory Size: PostgreSQL configured allocations (settings, not live usage)\n- Working Set / Limit: kubelet working set and container memory limit",
+          "gridPos": {
+            "x": 0,
+            "y": 11,
+            "h": 9,
+            "w": 24
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "lineWidth": 2,
+                "fillOpacity": 20,
+                "gradientMode": "none",
+                "spanNulls": true,
+                "insertNulls": false,
+                "showPoints": "never",
+                "showValues": false,
+                "pointSize": 5,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "axisPlacement": "auto",
+                "axisLabel": "Memory",
+                "axisColorMode": "text",
+                "axisBorderShow": false,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "axisCenteredZero": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "color": {
+                "mode": "palette-classic"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "links": [],
+              "min": 0,
+              "unit": "bytes"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^RSS/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#7EB26D",
+                      "mode": "fixed"
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 40
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Page Cache/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#6ED0E0",
+                      "mode": "fixed"
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 40
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Mapped Files/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#EAB839",
+                      "mode": "fixed"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Active File/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#EF843C",
+                      "mode": "fixed"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Inactive File/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#1F78C1",
+                      "mode": "fixed"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Shared Buffers/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#890F02",
+                      "mode": "fixed"
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "dash": [
+                        10,
+                        10
+                      ],
+                      "fill": "dash"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Shared Memory Size/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#BF1B00",
+                      "mode": "fixed"
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "dash": [
+                        4,
+                        4
+                      ],
+                      "fill": "dash"
+                    }
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Working Set/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#3F6833",
+                      "mode": "fixed"
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 3
+                  }
+                ]
+              },
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/^Limit/"
+                },
+                "properties": [
+                  {
+                    "id": "color",
+                    "value": {
+                      "fixedColor": "#C4162A",
+                      "mode": "fixed"
+                    }
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 2
+                  },
+                  {
+                    "id": "custom.lineStyle",
+                    "value": {
+                      "dash": [
+                        8,
+                        4
+                      ],
+                      "fill": "dash"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "pluginVersion": "12.4.8",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(container_memory_rss{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", container!=\"\", cluster=~\"$cluster\"}) by (pod)",
+              "legendFormat": "RSS {{pod}}",
+              "range": true,
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(container_memory_cache{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", container!=\"\", cluster=~\"$cluster\"}) by (pod)",
+              "legendFormat": "Page Cache {{pod}}",
+              "range": true,
+              "refId": "B"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(container_memory_mapped_file{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", container!=\"\", cluster=~\"$cluster\"}) by (pod)",
+              "legendFormat": "Mapped Files {{pod}}",
+              "range": true,
+              "refId": "C"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(container_memory_total_active_file_bytes{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", container!=\"\", cluster=~\"$cluster\"}) by (pod)",
+              "legendFormat": "Active File Cache {{pod}}",
+              "range": true,
+              "refId": "D"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(container_memory_total_inactive_file_bytes{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", container!=\"\", cluster=~\"$cluster\"}) by (pod)",
+              "legendFormat": "Inactive File Cache {{pod}}",
+              "range": true,
+              "refId": "E"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(container_memory_working_set_bytes{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", container!=\"\", cluster=~\"$cluster\"}) by (pod)",
+              "legendFormat": "Working Set {{pod}}",
+              "range": true,
+              "refId": "F"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "sum(container_spec_memory_limit_bytes{namespace=\"$namespace\", pod=~\"${namespace_pods:regex}\", image!=\"\", container!=\"POD\", container!=\"\", cluster=~\"$cluster\"}) by (pod)",
+              "legendFormat": "Limit {{pod}}",
+              "range": true,
+              "refId": "G"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "pg_settings_shared_buffers_bytes{pg_namespace=~\"$namespace\", cluster=~\"$cluster\"} or pg_settings_shared_buffers_bytes{namespace=~\"$namespace\", cluster=~\"$cluster\"}",
+              "legendFormat": "Shared Buffers (configured)",
+              "range": true,
+              "refId": "H"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "expr": "pg_settings_shared_memory_size_bytes{pg_namespace=~\"$namespace\", cluster=~\"$cluster\"} or pg_settings_shared_memory_size_bytes{namespace=~\"$namespace\", cluster=~\"$cluster\"}",
+              "legendFormat": "Shared Memory Size (configured)",
+              "range": true,
+              "refId": "I"
+            }
+          ],
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "interval": "$inter",
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc",
+              "hideZeros": false
+            },
+            "legend": {
+              "showLegend": true,
+              "displayMode": "table",
+              "placement": "right",
+              "calcs": [
+                "lastNotNull",
+                "max"
+              ]
+            }
+          }
         }
       ],
       "title": "Memory Usage",
@@ -6691,6 +7083,176 @@
           ],
           "title": "Number of Tables",
           "type": "timeseries"
+        },
+        {
+          "id": 1106,
+          "type": "timeseries",
+          "title": "Cache Hit/Miss",
+          "description": "PostgreSQL shared buffer cache hits vs misses (disk reads) per database from pg_stat_database. Hit = blocks found in cache; Miss = blocks read from disk.",
+          "gridPos": {
+            "x": 0,
+            "y": 33,
+            "h": 9,
+            "w": 24
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "line",
+                "lineInterpolation": "linear",
+                "barAlignment": 0,
+                "barWidthFactor": 0.6,
+                "lineWidth": 2,
+                "fillOpacity": 10,
+                "gradientMode": "none",
+                "spanNulls": true,
+                "insertNulls": false,
+                "showPoints": "never",
+                "showValues": false,
+                "pointSize": 5,
+                "stacking": {
+                  "mode": "none",
+                  "group": "A"
+                },
+                "axisPlacement": "auto",
+                "axisLabel": "blocks/s",
+                "axisColorMode": "text",
+                "axisBorderShow": false,
+                "scaleDistribution": {
+                  "type": "linear"
+                },
+                "axisCenteredZero": false,
+                "hideFrom": {
+                  "tooltip": false,
+                  "viz": false,
+                  "legend": false
+                },
+                "thresholdsStyle": {
+                  "mode": "off"
+                }
+              },
+              "color": {
+                "mode": "palette-classic"
+              },
+              "mappings": [],
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 80
+                  }
+                ]
+              },
+              "links": [],
+              "min": 0,
+              "unit": "ops"
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byRegexp",
+                  "options": "/hit ratio/"
+                },
+                "properties": [
+                  {
+                    "id": "custom.axisPlacement",
+                    "value": "right"
+                  },
+                  {
+                    "id": "unit",
+                    "value": "percentunit"
+                  },
+                  {
+                    "id": "min",
+                    "value": 0
+                  },
+                  {
+                    "id": "max",
+                    "value": 1
+                  },
+                  {
+                    "id": "custom.axisLabel",
+                    "value": "hit ratio"
+                  }
+                ]
+              }
+            ]
+          },
+          "pluginVersion": "12.4.8",
+          "targets": [
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "exemplar": true,
+              "expr": "sum by (datname) (rate(pg_stat_database_blks_hit{pg_namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval]) or rate(pg_stat_database_blks_hit{namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval]))",
+              "format": "time_series",
+              "instant": false,
+              "interval": "",
+              "legendFormat": "{{datname}} hit",
+              "range": true,
+              "refId": "A"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "exemplar": true,
+              "expr": "sum by (datname) (rate(pg_stat_database_blks_read{pg_namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval]) or rate(pg_stat_database_blks_read{namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval]))",
+              "format": "time_series",
+              "instant": false,
+              "interval": "",
+              "legendFormat": "{{datname}} miss",
+              "range": true,
+              "refId": "B"
+            },
+            {
+              "datasource": {
+                "type": "prometheus",
+                "uid": "$datasource"
+              },
+              "editorMode": "code",
+              "exemplar": true,
+              "expr": "sum by (datname) (rate(pg_stat_database_blks_hit{pg_namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval]) or rate(pg_stat_database_blks_hit{namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval])) / clamp_min(sum by (datname) (rate(pg_stat_database_blks_hit{pg_namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval]) or rate(pg_stat_database_blks_hit{namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval])) + sum by (datname) (rate(pg_stat_database_blks_read{pg_namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval]) or rate(pg_stat_database_blks_read{namespace=~\"$namespace\", cluster=~\"$cluster\", datname=~\"$datname\"}[$__rate_interval])), 1e-9)",
+              "format": "time_series",
+              "instant": false,
+              "interval": "",
+              "legendFormat": "{{datname}} hit ratio",
+              "range": true,
+              "refId": "C"
+            }
+          ],
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          },
+          "interval": "$inter",
+          "options": {
+            "tooltip": {
+              "mode": "multi",
+              "sort": "desc",
+              "hideZeros": false
+            },
+            "legend": {
+              "showLegend": true,
+              "displayMode": "table",
+              "placement": "bottom",
+              "calcs": [
+                "lastNotNull",
+                "mean",
+                "max"
+              ]
+            }
+          }
         }
       ],
       "title": "Database Statistics",
@@ -9401,7 +9963,8 @@
         "refresh": 1,
         "regex": "",
         "sort": 1,
-        "type": "query"
+        "type": "query",
+        "allValue": ".*"
       },
       {
         "allValue": ".*",
