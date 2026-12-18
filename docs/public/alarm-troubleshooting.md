@@ -26,6 +26,7 @@ For deployment and operator errors, see [Troubleshooting](troubleshooting.md). F
 * [Connection limit almost reached](#current-overall-connections-exceed-max_connection-percentage)
 * [Connection limit reached](#current-connections-exceed-max_connection)
 * [Replication slot WAL size too high](#postgresql-replication-slot-wal-size-is-too-high)
+* [Logical replication slot inactive](#postgresql-logical-replication-slot-inactive)
 * [Threshold Configuration for Monitoring Alarms](#threshold-configuration-for-monitoring-alarms)
 
 ## PostgreSQL is Down on {HOST.NAME}
@@ -581,6 +582,57 @@ ORDER BY restart_lsn;
 
 - Decrease the `wal_keep_size` parameter value.
 - For old replication slots that are no longer needed, use the `pg_drop_replication_slot()` function.
+
+## PostgreSQL logical replication slot inactive
+
+The `PostgreSQLLogicalReplicationSlotInactive` alert fires when Prometheus observes no activity or change in `confirmed_flush_lsn` for 2 hours. It applies to permanent logical replication slots on the primary.
+
+Prometheus requires valid readings for the slot now, in the 5 minutes ending 2 hours ago, and in at least 108 of the last 120 one-minute checks. An exporter or PostgreSQL restart preserves the slot's history if the namespace, cluster name, database, and slot name stay the same.
+
+A consumer that connects between scrapes can still trigger this alert if every scrape misses the connection and the consumer never advances `confirmed_flush_lsn`.
+
+### Description
+
+A logical replication slot has been inactive for an extended period. Inactive slots can cause WAL files to accumulate on the primary cluster, leading to disk space issues.
+
+### Possible Causes
+
+- The consumer application stopped consuming changes from the replication slot.
+- Network connectivity issues between the consumer application and the database.
+- The consumer application crashed or was terminated.
+- The replication slot was created for testing purposes and not cleaned up.
+
+### Impact
+
+- WAL files accumulate because the database cannot remove them until the slot catches up.
+- Disk space on the primary cluster may eventually fill up, causing the database to stop accepting writes.
+- Other standby clusters might need WAL retention to continue, exacerbating the problem.
+
+### Actions for Investigation
+
+- Identify which application uses the slot: query the `pg_replication_slots` view to see the slot name and database.
+- Check the consumer application logs to see if it is running and processing changes.
+- Verify network connectivity between the consumer application and the database.
+- Determine how far behind the slot is using this query:
+
+```sql
+SELECT slot_name,
+       slot_type,
+       database,
+       active,
+       confirmed_flush_lsn,
+       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS bytes_behind
+FROM pg_replication_slots
+WHERE slot_type = 'logical' AND NOT temporary
+ORDER BY restart_lsn;
+```
+
+### Recommended Actions to Resolve Issue
+
+- Restart the consumer application if it crashed.
+- Check and fix network connectivity issues.
+- If the slot is no longer needed, drop it using `SELECT pg_drop_replication_slot('<slot_name>');`.
+- If the slot must remain active, investigate why the consumer stopped processing changes.
 
 ## Threshold Configuration for Monitoring Alarms
 
