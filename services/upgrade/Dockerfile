@@ -99,8 +99,7 @@ RUN set -eux; \
     git -C /tmp/pg_dbms_stats checkout cd1886af0f8b22acb39196da4b3dc6dcc885f199; \
     make -C /tmp/pg_dbms_stats PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config install; \
     rm -rf /tmp/pg_dbms_stats; \
-    apt-get purge -y --auto-remove git make gcc; \
-    rm -rf /var/lib/apt/lists/*
+    apt-get purge -y --auto-remove git make gcc
 
 RUN localedef -i en_US -f UTF-8 en_US.UTF-8 && \
     localedef -i es_PE -f UTF-8 es_PE.UTF-8 && \
