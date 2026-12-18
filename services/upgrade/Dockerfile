@@ -86,6 +86,26 @@ RUN apt-get --no-install-recommends install -y \
      postgresql-19-pg-track-settings postgresql-19-pg-wait-sampling postgresql-19-cron postgresql-19-set-user postgresql-19-postgis postgresql-19-pg-stat-kcache postgresql-19-pgaudit postgresql-19-pg-qualstats postgresql-19-hypopg postgresql-19-powa postgresql-19-pg-hint-plan postgresql-19-pgnodemx postgresql-19-decoderbufs postgresql-19-pgsentinel postgresql-19-pglogical postgresql-19-pgvector postgresql-19-pg-failover-slots 
 RUN apt-get --no-install-recommends install -y libproj-dev libgdal30 libgeos3.10.2 libgeotiff5 libsfcgal1
 
+RUN set -eux; \
+    apt-get update && apt-get install -y git make gcc; \
+    git clone --depth 1 --branch REL14_0 https://github.com/ossc-db/pg_dbms_stats.git /tmp/pg_dbms_stats; \
+    sed -i 's/$(MAJORVERSION)/14/g' /tmp/pg_dbms_stats/Makefile; \
+    for ver in 14 15 16 17; do \
+        make -C /tmp/pg_dbms_stats clean || true; \
+        make -C /tmp/pg_dbms_stats PG_CONFIG=/usr/lib/postgresql/${ver}/bin/pg_config install; \
+    done; \
+    rm -rf /tmp/pg_dbms_stats; \
+    git clone https://github.com/Tvion/pg_dbms_stats.git /tmp/pg_dbms_stats; \
+    git -C /tmp/pg_dbms_stats checkout cd1886af0f8b22acb39196da4b3dc6dcc885f199; \
+    sed -i 's/$(MAJORVERSION)/18/g' /tmp/pg_dbms_stats/Makefile; \
+    for ver in 18 19; do \
+        make -C /tmp/pg_dbms_stats clean || true; \
+        make -C /tmp/pg_dbms_stats PG_CONFIG=/usr/lib/postgresql/${ver}/bin/pg_config install; \
+    done; \
+    rm -rf /tmp/pg_dbms_stats; \
+    apt-get purge -y --auto-remove git make gcc; \
+    rm -rf /var/lib/apt/lists/*
+
 RUN localedef -i en_US -f UTF-8 en_US.UTF-8 && \
     localedef -i es_PE -f UTF-8 es_PE.UTF-8 && \
     localedef -i es_ES -f UTF-8 es_ES.UTF-8
