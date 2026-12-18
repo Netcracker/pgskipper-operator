@@ -11,9 +11,9 @@ require (
 	github.com/valyala/fasthttp v1.80.0
 	go.uber.org/zap v1.28.0
 	golang.org/x/exp v0.0.0-20261217223541-e6460879a3b2
-	k8s.io/api v0.37.3
-	k8s.io/apimachinery v0.37.3
-	k8s.io/client-go v0.37.3
+	k8s.io/api v0.37.4
+	k8s.io/apimachinery v0.37.4
+	k8s.io/client-go v0.37.4
 )
 
 require (
