@@ -33,8 +33,8 @@ var (
 	upgradeReplicationDatabasesCM = "databases"
 	replicationSlotsQuery         = `SELECT slot_name, slot_type, COALESCE(database, ''), active,
 										CASE WHEN slot_type = 'logical'
-     									THEN COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn), 0)
-     									ELSE COALESCE(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn), 0)
+     									THEN COALESCE(pg_wal_lsn_diff($1::pg_lsn, confirmed_flush_lsn), 0)
+     									ELSE COALESCE(pg_wal_lsn_diff($1::pg_lsn, restart_lsn), 0)
 										END AS lag
 										FROM pg_replication_slots`
 
@@ -51,14 +51,28 @@ type replicationSlot struct {
 	Lag      int64
 }
 
-func (u *Upgrade) getReplicationSlots(pgC *pgClient.PostgresClient) ([]replicationSlot, error) {
+func (u *Upgrade) getCurrentWALLsn(pgC *pgClient.PostgresClient) (string, error) {
+	conn, err := pgC.GetConnection()
+	if err != nil {
+		return "", err
+	}
+	defer conn.Release()
+
+	var lsn string
+	if err := conn.QueryRow(context.Background(), `SELECT pg_current_wal_lsn()::text`).Scan(&lsn); err != nil {
+		return "", fmt.Errorf("failed to read current WAL LSN: %w", err)
+	}
+	return lsn, nil
+}
+
+func (u *Upgrade) getReplicationSlots(pgC *pgClient.PostgresClient, refLSN string) ([]replicationSlot, error) {
 	conn, err := pgC.GetConnection()
 	if err != nil {
 		return nil, err
 	}
 	defer conn.Release()
 
-	rows, err := conn.Query(context.Background(), replicationSlotsQuery)
+	rows, err := conn.Query(context.Background(), replicationSlotsQuery, refLSN)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query replication slots: %w", err)
 	}
@@ -125,9 +139,9 @@ func (u *Upgrade) saveRODatabasesCM(clusterName string, databases []string) erro
 	return nil
 }
 
-func (u *Upgrade) waitForReplicationSlotsLagZero(pgC *pgClient.PostgresClient, timeout time.Duration) error {
+func (u *Upgrade) waitForReplicationSlotsLagZero(pgC *pgClient.PostgresClient, snapshotLSN string, timeout time.Duration) error {
 	return wait.PollUntilContextTimeout(context.Background(), 10*time.Second, timeout, true, func(ctx context.Context) (bool, error) {
-		slots, err := u.getReplicationSlots(pgC)
+		slots, err := u.getReplicationSlots(pgC, snapshotLSN)
 		if err != nil {
 			return false, err
 		}
@@ -144,7 +158,12 @@ func (u *Upgrade) waitForReplicationSlotsLagZero(pgC *pgClient.PostgresClient, t
 
 func (u *Upgrade) HandleReplicationSlotsBeforeUpgrade(pgHost, clusterName string) error {
 	pgC := pgClient.GetPostgresClient(pgHost)
-	slots, err := u.getReplicationSlots(pgC)
+
+	currentLSN, err := u.getCurrentWALLsn(pgC)
+	if err != nil {
+		return err
+	}
+	slots, err := u.getReplicationSlots(pgC, currentLSN)
 	if err != nil {
 		return err
 	}
@@ -172,7 +191,11 @@ func (u *Upgrade) HandleReplicationSlotsBeforeUpgrade(pgHost, clusterName string
 		}
 	}
 
-	if err := u.waitForReplicationSlotsLagZero(pgC, replicationSlotsLagTimeout); err != nil {
+	snapshotLSN, err := u.getCurrentWALLsn(pgC)
+	if err != nil {
+		return err
+	}
+	if err := u.waitForReplicationSlotsLagZero(pgC, snapshotLSN, replicationSlotsLagTimeout); err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
 			return fmt.Errorf("upgrade error: replication slots did not reach zero lag within %s", replicationSlotsLagTimeout)
 		}
