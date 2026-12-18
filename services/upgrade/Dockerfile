@@ -97,11 +97,7 @@ RUN set -eux; \
     rm -rf /tmp/pg_dbms_stats; \
     git clone https://github.com/Tvion/pg_dbms_stats.git /tmp/pg_dbms_stats; \
     git -C /tmp/pg_dbms_stats checkout cd1886af0f8b22acb39196da4b3dc6dcc885f199; \
-    sed -i 's/$(MAJORVERSION)/18/g' /tmp/pg_dbms_stats/Makefile; \
-    for ver in 18 19; do \
-        make -C /tmp/pg_dbms_stats clean || true; \
-        make -C /tmp/pg_dbms_stats PG_CONFIG=/usr/lib/postgresql/${ver}/bin/pg_config install; \
-    done; \
+    make -C /tmp/pg_dbms_stats PG_CONFIG=/usr/lib/postgresql/18/bin/pg_config install; \
     rm -rf /tmp/pg_dbms_stats; \
     apt-get purge -y --auto-remove git make gcc; \
     rm -rf /var/lib/apt/lists/*
