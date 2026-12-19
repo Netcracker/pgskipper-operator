@@ -76,6 +76,7 @@ type PatroniCoreReconciler struct {
 	logger       zap.Logger
 	resVersions  map[string]string
 	crHash       string
+	crGeneration int64
 }
 
 func NewPatroniCoreReconciler(client client.Client, scheme *runtime.Scheme) *PatroniCoreReconciler {
@@ -151,8 +152,10 @@ func (pr *PatroniCoreReconciler) Reconcile(ctx context.Context, request ctrl.Req
 
 	newResVersion := cr.ResourceVersion
 	newCrHash := utils.HashJson(cr.Spec)
+	// An explicit false and an omitted DR slot field have the same typed spec hash.
+	checkSlot := cr.Generation != pr.crGeneration && !patroni.IsDrPermanentSlotEnabled(cr)
 	if (pr.resVersions[cr.Name] == newResVersion ||
-		pr.crHash == newCrHash) && (len(cr.Status.Conditions) != 0 &&
+		(pr.crHash == newCrHash && !checkSlot)) && (len(cr.Status.Conditions) != 0 &&
 		(cr.Status.Conditions[0].Type != Failed || (cr.Status.Conditions[0].Type == Failed && pr.errorCounter == 0))) {
 		areCredsChanged, err := manager.AreCredsChanged(credentials.PostgresSecretNames)
 		if err != nil {
@@ -179,6 +182,7 @@ func (pr *PatroniCoreReconciler) Reconcile(ctx context.Context, request ctrl.Req
 		return reconcile.Result{RequeueAfter: time.Minute}, err
 	}
 	pr.crHash = newCrHash
+	pr.crGeneration = cr.Generation
 
 	maxReconcileAttempts, errStrConv := strconv.Atoi(utils.GetEnv("PG_RECONCILE_RETRIES", "1"))
 	if errStrConv != nil {

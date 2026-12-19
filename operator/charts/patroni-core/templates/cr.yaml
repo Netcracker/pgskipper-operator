@@ -37,6 +37,10 @@ spec:
 {{ toYaml .Values.patroni.tags | indent 6 }}
     {{ end }}
     useSlots: {{ default "false" .Values.patroni.useSlots }}
+    {{- if and .Values.patroni.drPermanentSlot (not .Values.patroni.useSlots) }}
+    {{- fail "patroni.drPermanentSlot requires patroni.useSlots: set patroni.useSlots to true so that max_slot_wal_keep_size limits the WAL kept for the DR slot" }}
+    {{- end }}
+    drPermanentSlot: {{ default false .Values.patroni.drPermanentSlot }}
     {{ if .Values.patroni.createEndpoint }}
     synchronousMode: {{ default "false" .Values.patroni.synchronousMode }}
     createEndpoint: {{ default "false" .Values.patroni.createEndpoint }}
