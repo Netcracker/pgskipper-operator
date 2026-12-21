@@ -30,7 +30,7 @@ jobs:
           persist-credentials: false
 
       - name: Update APM packages
-        uses: netcracker/qubership-workflow-hub/actions/apm-packages-update@cf536587a99a23b3614aa4db4bdbf13cf36059b6 # v2.8.3
+        uses: netcracker/qubership-workflow-hub/actions/apm-packages-update@2ce06b6025299e677e945f75bd627b13e6b82e49 # v3.2.0
         with:
           dry-run: ${{ inputs.dry-run || 'false' }}
           auto-merge: ${{ inputs.auto-merge || 'true' }}
