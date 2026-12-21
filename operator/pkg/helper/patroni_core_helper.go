@@ -36,7 +36,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -116,23 +115,6 @@ func (ph *PatroniHelper) UpdatePatroniCore(service *qubershipv1.PatroniCore) err
 		return err
 	}
 	return nil
-}
-
-func (ph *PatroniHelper) DrSlotRemovalRequested(cr *qubershipv1.PatroniCore, managedSlot string) (bool, error) {
-	if patroni.IsDrPermanentSlotEnabled(cr) || managedSlot == "" {
-		return false, nil
-	}
-	// The typed bool cannot distinguish an explicit false from an older manifest that omits the field.
-	current := &unstructured.Unstructured{}
-	current.SetGroupVersionKind(qubershipv1.GroupVersion.WithKind("PatroniCore"))
-	if err := ph.kubeClient.Get(context.TODO(), client.ObjectKeyFromObject(cr), current); err != nil {
-		return false, err
-	}
-	if current.GetUID() != cr.UID || current.GetGeneration() != cr.Generation {
-		return false, fmt.Errorf("PatroniCore changed during DR slot reconciliation")
-	}
-	enabled, present, err := unstructured.NestedBool(current.Object, "spec", "patroni", "drPermanentSlot")
-	return present && !enabled, err
 }
 
 func (ph *PatroniHelper) GetReplicationSlotState(pgHost string, slotName string) (exists, active bool, err error) {
@@ -618,7 +600,7 @@ func (ph *PatroniHelper) AddStandbyClusterConfigurationConfigMap(patroniUrl stri
 		return fmt.Errorf("missing PatroniCore configuration")
 	}
 	site := cr.Spec.SiteManager
-	return patroni.UpdateStandbyClusterConfiguration(coreCr, site.ActiveClusterHost, site.ActiveClusterPort, patroniUrl, false)
+	return patroni.UpdateStandbyClusterConfiguration(coreCr, site.ActiveClusterHost, site.ActiveClusterPort, patroniUrl)
 }
 
 func (ph *PatroniHelper) ClearStandbyClusterConfigurationConfigMap(patroniUrl string) error {

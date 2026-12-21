@@ -210,14 +210,11 @@ func ClearStandbyClusterConfigurationConfigMap(patroniUrl string) error {
 
 func AddStandbyClusterConfigurationConfigMap(cr *patroniv1.PatroniCore, patroniUrl string) error {
 	standby := cr.Spec.Patroni.StandbyCluster
-	return UpdateStandbyClusterConfiguration(cr, standby.Host, standby.Port, patroniUrl, false)
+	return UpdateStandbyClusterConfiguration(cr, standby.Host, standby.Port, patroniUrl)
 }
 
-func UpdateStandbyClusterConfiguration(cr *patroniv1.PatroniCore, host string, port int, patroniUrl string, clearSlotName bool) error {
+func UpdateStandbyClusterConfiguration(cr *patroniv1.PatroniCore, host string, port int, patroniUrl string) error {
 	settings := GetStandbyClusterConfigurationWithHost(cr, host, port)
-	if clearSlotName {
-		settings["primary_slot_name"] = nil
-	}
 	return UpdatePatroniConfig(map[string]interface{}{"standby_cluster": settings}, patroniUrl)
 }
 
@@ -356,6 +353,8 @@ func GetStandbyClusterConfigurationWithHost(cr *patroniv1.PatroniCore, host stri
 	}
 	if IsDrPermanentSlotEnabled(cr) {
 		standbyClusterConfiguration["primary_slot_name"] = GetDrPermanentSlotName(cr)
+	} else if IsDrPermanentSlotDisabled(cr) {
+		standbyClusterConfiguration["primary_slot_name"] = nil
 	}
 
 	if cr.Spec.PgBackRest != nil {
@@ -412,8 +411,21 @@ func updateStandbyClusterSettings(configMap *corev1.ConfigMap, settings interfac
 	return configMap, nil
 }
 
+var validSlotName = regexp.MustCompile(`^[a-z0-9_]{1,63}$`)
+
 func IsDrPermanentSlotEnabled(cr *patroniv1.PatroniCore) bool {
-	return cr.Spec != nil && cr.Spec.Patroni != nil && cr.Spec.Patroni.DrPermanentSlot
+	return cr.Spec != nil && cr.Spec.Patroni != nil && cr.Spec.Patroni.DrPermanentSlot != nil && *cr.Spec.Patroni.DrPermanentSlot
+}
+
+func IsDrPermanentSlotDisabled(cr *patroniv1.PatroniCore) bool {
+	return cr.Spec != nil && cr.Spec.Patroni != nil && cr.Spec.Patroni.DrPermanentSlot != nil && !*cr.Spec.Patroni.DrPermanentSlot
+}
+
+func ValidateSlotName(slotName string) error {
+	if !validSlotName.MatchString(slotName) {
+		return fmt.Errorf("invalid DR slot name %q: use 1-63 lowercase letters, digits, or underscores, or change patroni.clusterName", slotName)
+	}
+	return nil
 }
 
 func GetDrPermanentSlotName(cr *patroniv1.PatroniCore) string {
@@ -421,6 +433,40 @@ func GetDrPermanentSlotName(cr *patroniv1.PatroniCore) string {
 }
 
 func GetPermanentSlot(slotName string, patroniUrl string) (bool, PermanentSlot, error) {
+	config, err := getPatroniDynamicConfig(patroniUrl)
+	if err != nil {
+		return false, PermanentSlot{}, err
+	}
+	slots, ok := config["slots"].(map[string]interface{})
+	if !ok {
+		if config["slots"] != nil {
+			return false, PermanentSlot{}, fmt.Errorf("invalid slots in Patroni configuration")
+		}
+		return false, PermanentSlot{}, nil
+	}
+	value, found := slots[slotName]
+	if !found {
+		return false, PermanentSlot{}, nil
+	}
+	return true, parsePermanentSlot(value), nil
+}
+
+func ClearStandbyPrimarySlotName(patroniUrl string) error {
+	config, err := getPatroniDynamicConfig(patroniUrl)
+	if err != nil {
+		return err
+	}
+	standby, ok := config["standby_cluster"].(map[string]interface{})
+	if !ok || standby["primary_slot_name"] == nil {
+		return nil
+	}
+	logger.Info("Clear primary_slot_name in the existing standby_cluster configuration")
+	return patchPatroniDynamicConfig(map[string]interface{}{
+		"standby_cluster": map[string]interface{}{"primary_slot_name": nil},
+	}, patroniUrl)
+}
+
+func getPatroniDynamicConfig(patroniUrl string) (map[string]interface{}, error) {
 	configUrl := patroniConfigUrl(patroniUrl)
 	var body []byte
 	err := wait.PollUntilContextTimeout(context.Background(), time.Second, configRequestTimeout, true, func(ctx context.Context) (bool, error) {
@@ -445,25 +491,14 @@ func GetPermanentSlot(slotName string, patroniUrl string) (bool, PermanentSlot, 
 		return true, nil
 	})
 	if err != nil {
-		return false, PermanentSlot{}, fmt.Errorf("cannot read Patroni config from %s: %w", configUrl, err)
+		return nil, fmt.Errorf("cannot read Patroni config from %s: %w", configUrl, err)
 	}
 
 	var config map[string]interface{}
 	if err = json.Unmarshal(body, &config); err != nil {
-		return false, PermanentSlot{}, fmt.Errorf("cannot parse Patroni config: %w", err)
+		return nil, fmt.Errorf("cannot parse Patroni config: %w", err)
 	}
-	slots, ok := config["slots"].(map[string]interface{})
-	if !ok {
-		if config["slots"] != nil {
-			return false, PermanentSlot{}, fmt.Errorf("invalid slots in Patroni configuration")
-		}
-		return false, PermanentSlot{}, nil
-	}
-	value, found := slots[slotName]
-	if !found {
-		return false, PermanentSlot{}, nil
-	}
-	return true, parsePermanentSlot(value), nil
+	return config, nil
 }
 
 func parsePermanentSlot(value interface{}) PermanentSlot {
@@ -512,6 +547,9 @@ func RemovePermanentSlot(slotName string, patroniUrl string) error {
 }
 
 func patchPatroniDynamicConfig(values map[string]interface{}, patroniUrl string) error {
+	if len(values) == 0 {
+		return nil
+	}
 	payload, err := json.Marshal(values)
 	if err != nil {
 		return err
@@ -538,8 +576,7 @@ func patchPatroniDynamicConfig(values map[string]interface{}, patroniUrl string)
 			}
 			respBody, _ := io.ReadAll(resp.Body)
 			lastErr = fmt.Errorf("status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-			// Retry server-side errors only: a client error such as 401 repeats on every attempt.
-			if resp.StatusCode >= http.StatusInternalServerError {
+			if resp.StatusCode == http.StatusConflict || resp.StatusCode >= http.StatusInternalServerError {
 				logger.Warn("Patroni rejected config patch, retrying", zap.Error(lastErr))
 				return false, nil
 			}
@@ -643,6 +680,9 @@ func getPgHba(newHba []string) []string {
 }
 
 func UpdatePatroniConfig(values map[string]interface{}, patroniUrl string) error {
+	if len(values) == 0 {
+		return nil
+	}
 	if err := patchPatroniDynamicConfig(values, patroniUrl); err != nil {
 		return err
 	}

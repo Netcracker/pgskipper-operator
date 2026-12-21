@@ -957,6 +957,14 @@ Same as [HA Scheme](#ha-scheme), but `patroni.replicas` parameter should be set 
 
 For more information on how to do the Major Upgrade of PostgreSQL, please, follow [Major Upgrade](features/major-upgrade.md) document.
 
+If you use `patroni.drPermanentSlot`, follow the [DR slot upgrade procedure](features/disaster-recovery.md#major-upgrade).
+
+## Upgrade from Versions with `useSlots: false` by Default
+
+The `patroni-core` chart enables `patroni.useSlots` by default. An upgrade without an explicit value turns on replication slots, `hot_standby_feedback`, and the slot-related settings described in [Replication Slots](#replication-slots). To keep the previous behavior, set `patroni.useSlots: false` in your Helm values before you upgrade.
+
+Enabling replication slots may cause PostgreSQL pod restarts. Before you upgrade, verify that the lag of existing replication slots doesn't exceed the new `max_slot_wal_keep_size` limit: a slot that exceeds it is invalidated, and its consumer must resynchronize.
+
 # Appendix
 
 ## Default PostgreSQL Parameters

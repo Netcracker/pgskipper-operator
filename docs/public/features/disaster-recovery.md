@@ -28,7 +28,9 @@ Previously, this action was fully manual. Now there is a high level Site Manager
 
 Set `patroni.drPermanentSlot: true` in the existing `patroni-core` Helm values for both sites. This setting requires `patroni.useSlots: true`, which is the chart default. If your site values set `patroni.useSlots: false`, change it to `true`. Patroni keeps a permanent physical slot named after the cluster (`patroni` by default), and the standby connects to it using `primary_slot_name`.
 
-Use the same `patroni.clusterName` on both sites when you customize the name. Keep the slot enabled on both sites so either can serve as the WAL source after a switchover. If the remote standby falls behind, the slot retains WAL up to the configured checkpoint limit. Plan for the expected outage duration and available disk space using the [replication slot settings](../installation.md#replication-slots).
+Use the same `patroni.clusterName` on both sites when you customize the name. The slot name must match `^[a-z0-9_]{1,63}$`. If the cluster name doesn't match, the operator rejects the configuration before it creates the slot. Keep the slot enabled on both sites so either can serve as the WAL source after a switchover. If the remote standby falls behind, the slot retains WAL up to the configured checkpoint limit. Plan for the expected outage duration and available disk space using the [replication slot settings](../installation.md#replication-slots).
+
+On the standby site, nothing consumes the slot, so it can also retain WAL up to `max_slot_wal_keep_size`. Size the standby `pg_wal` volume for this limit. The operator doesn't restrict the slot with `cluster_type: primary`. With that restriction, Patroni would create the slot only after a site becomes active, so the slot wouldn't exist yet when the former active site attaches as the new standby. This behavior hasn't been verified with the DR switchover procedure.
 
 ## Deployment Order
 
@@ -50,6 +52,18 @@ A standby site that starts before the slot exists cannot attach to `primary_slot
 Decommission DR before you set patroni.drPermanentSlot back to false. Shut down the standby PostgreSQL cluster and ensure that it cannot automatically restart before disabling the parameter on the active site.
 
 Warning: Do not remove the patroni.standbyCluster configuration while the active cluster is running. This may promote the standby cluster to an independent primary and cause a split-brain situation.
+
+Only an explicit `false` removes the operator-managed slot and clears `primary_slot_name`. If a custom resource omits `drPermanentSlot`, the operator leaves the existing slot and `primary_slot_name` unchanged. If the removal fails, for example because the slot is still in use, the operator reports the error and retries every minute.
+
+## Major Upgrade
+
+The permanent slot blocks the [major upgrade](major-upgrade.md) safety checks. Remove the slot before the upgrade and recreate it afterward:
+
+1. Shut down and decommission the remote standby so that it can't restart automatically.
+2. Set `patroni.drPermanentSlot: false` on the active site. Run the query from [Deployment Order](#deployment-order) and confirm that it returns no rows.
+3. Perform the major upgrade on the active site.
+4. Set `patroni.drPermanentSlot: true` on the active site. Run the same query and confirm that it returns the slot.
+5. Rebuild the remote standby from the upgraded active site.
 
 # Active Postgres Service on cluster-1
 
