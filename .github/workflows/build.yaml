@@ -53,7 +53,7 @@ jobs:
       contents: write
       packages: write
     secrets: inherit
-    uses: netcracker/qubership-workflow-hub/.github/workflows/re-infra-docker-build.yaml@ce06b6025299e677e945f75bd627b13e6b82e49 # v3.2.0
+    uses: netcracker/qubership-workflow-hub/.github/workflows/re-infra-docker-build.yaml@2ce06b6025299e677e945f75bd627b13e6b82e49 # v3.2.0
     with:
       config-file: ".github/build-config.cfg"
       dry-run: ${{ github.event.inputs.dry-run || github.event_name == 'pull_request' }}
