@@ -22,6 +22,8 @@ FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5
 ENV OPERATOR=/usr/local/bin/postgresql-dbaas \
     USER_UID=1001
 
+RUN apk upgrade --no-cache zlib busybox busybox-binsh ssl_client libcrypto3 libssl3
+
 # install dbaas binary
 COPY --from=builder build/_output/bin/postgresql-dbaas ${OPERATOR}
 COPY build/bin /usr/local/bin

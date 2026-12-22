@@ -189,6 +189,21 @@ RUN apt-get update && \
      apt-get --no-install-recommends install -y libaom3) && \
     rm -rf /var/lib/apt/lists/*
 
+RUN apt-get update && \
+    apt-get --no-install-recommends install -y --only-upgrade \
+        libtiff5 \
+        libsasl2-2 \
+        libsasl2-modules \
+        libsasl2-modules-db \
+        libsasl2-modules-gssapi-mit \
+        icu-devtools \
+        libicu70 \
+        libdw1 \
+        libelf1 \
+        libdav1d5 \
+        libexpat1 && \
+    rm -rf /var/lib/apt/lists/*
+
 RUN mv /var/lib/postgresql /var/lib/pgsql
 
 RUN sed -i "s/postgres:!/postgres:*/" /etc/shadow && \

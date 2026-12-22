@@ -25,8 +25,7 @@ ENV OPERATOR=/usr/local/bin/postgres-operator \
     USER_UID=1001
 
 # Upgrade zlib to fix CVE-2026-22184 (CRITICAL) and CVE-2026-27171 (MEDIUM)
-# Temporal fix, will be removed when alpine will be fixed
-RUN apk upgrade --no-cache zlib
+RUN apk upgrade --no-cache zlib busybox busybox-binsh ssl_client libcrypto3 libssl3
 
 # install operator binary
 COPY --from=builder /workspace/build/_output/bin/postgres-operator ${OPERATOR}
