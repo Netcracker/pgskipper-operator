@@ -1,6 +1,6 @@
 module github.com/Netcracker/pgskipper-replication-controller
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/gofiber/fiber/v2 v2.52.16

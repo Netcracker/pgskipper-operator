@@ -1,6 +1,6 @@
 module github.com/Netcracker/pgskipper-operator
 
-go 1.27.4
+go 1.27.5
 
 require (
 	github.com/Netcracker/qubership-credential-manager v0.0.19

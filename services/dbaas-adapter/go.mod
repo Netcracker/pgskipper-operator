@@ -1,6 +1,6 @@
 module github.com/Netcracker/pgskipper-dbaas-adapter/postgresql-dbaas-adapter
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/Netcracker/qubership-dbaas-adapter-core v0.13.0

@@ -1,6 +1,6 @@
 module github.com/Netcracker/pgskipper-backup-daemon
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/Azure/azure-sdk-for-go/sdk/azcore v1.24.1

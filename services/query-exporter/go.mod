@@ -1,6 +1,6 @@
 module github.com/Netcracker/qubership-query-exporter
 
-go 1.27.0
+go 1.27.5
 
 require (
 	github.com/godror/godror v0.54.0
