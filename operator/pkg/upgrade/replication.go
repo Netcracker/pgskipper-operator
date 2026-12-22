@@ -22,6 +22,8 @@ import (
 	"time"
 
 	pgClient "github.com/Netcracker/pgskipper-operator/pkg/client"
+	"github.com/Netcracker/pgskipper-operator/pkg/helper"
+	pgx "github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -105,10 +107,30 @@ func uniqueLogicalDatabases(slots []replicationSlot) []string {
 	return databases
 }
 
+func executeReadWrite(pgC *pgClient.PostgresClient, query string) error {
+	ctx := context.Background()
+	conn, err := pgC.GetConnection()
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+
+	tx, err := conn.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadWrite})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	if _, err := tx.Exec(ctx, query); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (u *Upgrade) prepareRODatabases(pgC *pgClient.PostgresClient, databases []string) error {
 	for _, db := range databases {
 		quotedDB := strings.ReplaceAll(db, `"`, `""`)
-		if err := pgC.Execute(fmt.Sprintf(setRoQuery, quotedDB)); err != nil {
+		if err := executeReadWrite(pgC, fmt.Sprintf(setRoQuery, quotedDB)); err != nil {
 			return fmt.Errorf("failed to set database %q read-only: %w", db, err)
 		}
 		if err := pgC.Execute(fmt.Sprintf(terminateQuery, db)); err != nil {
@@ -212,7 +234,7 @@ func (u *Upgrade) restoreRODatabases(pgC *pgClient.PostgresClient, databases []s
 			continue
 		}
 		quotedDB := strings.ReplaceAll(db, `"`, `""`)
-		if err := pgC.Execute(fmt.Sprintf(restoreROQuery, quotedDB)); err != nil {
+		if err := executeReadWrite(pgC, fmt.Sprintf(restoreROQuery, quotedDB)); err != nil {
 			return fmt.Errorf("failed to unset read-only for database %q: %w", db, err)
 		}
 		logger.Info(fmt.Sprintf(`Database "%s" read-only mode disabled`, db))
@@ -232,6 +254,9 @@ func (u *Upgrade) RestoreRODatabases(pgHost, clusterName string) error {
 	databases := strings.Split(cm.Data[upgradeReplicationDatabasesCM], ",")
 	if len(databases) > 0 && databases[0] != "" {
 		pgC := pgClient.GetPostgresClient(pgHost)
+		if err := helper.WaitUntilRecoveryIsDone(pgC); err != nil {
+			return fmt.Errorf("failed waiting for postgres to exit recovery before restoring read-write mode: %w", err)
+		}
 		if err := u.restoreRODatabases(pgC, databases); err != nil {
 			return err
 		}
