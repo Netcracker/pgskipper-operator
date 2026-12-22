@@ -4,7 +4,7 @@
 # This file is used to update the version of the helm charts and images in the values.yaml file
 # It is used in the helm-charts-release action
 # ${release} is replaced with the release version provided in the workflow
-
+helm_version: "v3.15.4"
 charts:
   - name: patroni-core
     chart_file: operator/charts/patroni-core/Chart.yaml
