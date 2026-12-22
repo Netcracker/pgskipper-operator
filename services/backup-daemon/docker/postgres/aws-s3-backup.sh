@@ -129,10 +129,10 @@ function stream_backup_to_aws_s3() {
 
   log_info "expected backup size is approximately ${expected_backup_size} bytes."
 
-  local validation_pipe="pg-backup-${BACKUP_ID}.pipe"
-  local pg_basebackup_stderr_file="pg-backup-${BACKUP_ID}.error.log"
-  local validation_stderr_file="pg-backup-validation-${BACKUP_ID}.error.log"
-  local storage_client_stdout_file="storage-client-${BACKUP_ID}.log"
+  local validation_pipe="/tmp/pg-backup-${BACKUP_ID}.pipe"
+  local pg_basebackup_stderr_file="/tmp/pg-backup-${BACKUP_ID}.error.log"
+  local validation_stderr_file="/tmp/pg-backup-validation-${BACKUP_ID}.error.log"
+  local storage_client_stdout_file="/tmp/storage-client-${BACKUP_ID}.log"
 
   register_delete_on_exit "${validation_pipe}" "${storage_client_stdout_file}" "${validation_stderr_file}" "${pg_basebackup_stderr_file}"
 
@@ -175,7 +175,11 @@ function main() {
 
   log_info "version of pgsql server is: ${version}"
 
-  if python -c "import sys; sys.exit(0 if float("${version}") >= 18.0 else 1)"; then
+  if python -c "import sys; sys.exit(0 if float("${version}") >= 19.0 else 1)"; then
+    log_info "Using pgsql 19 bins for pg_basebackup"
+    PG_BASEBACKUP="/usr/lib/postgresql/19/bin/pg_basebackup"
+    BACKUP_NAME="pg_backup_$(basename ${BACKUP_ID}).tar.gz"
+  elif python -c "import sys; sys.exit(0 if 18.0 <= float("${version}") < 19.0 else 1)"; then
     log_info "Using pgsql 18 bins for pg_basebackup"
     PG_BASEBACKUP="/usr/lib/postgresql/18/bin/pg_basebackup"
     BACKUP_NAME="pg_backup_$(basename ${BACKUP_ID}).tar.gz"

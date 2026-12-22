@@ -20,19 +20,21 @@ jobs:
           - build.yaml
     steps:
       - name: Wait for ${{ matrix.workflow_name }}
-        uses: netcracker/qubership-workflow-hub/actions/wait-for-workflow@3e428f45132119ce49d90f3770a45d4fe1d1078d
+        uses: netcracker/qubership-workflow-hub/actions/wait-for-workflow@2ce06b6025299e677e945f75bd627b13e6b82e49 # v3.2.0
         with:
           workflow: ${{ matrix.workflow_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
           poll-interval: 20
   Pgskipper-Pipeline:
-    if: ${{ github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' }}
     needs: Wait-for-images
-    uses: Netcracker/qubership-test-pipelines/.github/workflows/pgskipper.yaml@3e4193378da5730d7b96d3a625d22a158d5e8372 #v1.12.0
+    uses: Netcracker/qubership-test-pipelines/.github/workflows/pgskipper.yaml@47f21b45831991a2bf46eb82db1da26e6b748761 # v1.21.2
     with:
       repository_name: ${{ github.repository }}
       service_branch: '${{ github.head_ref || github.ref_name }}'
-      pipeline_branch: '3e4193378da5730d7b96d3a625d22a158d5e8372' #this value must match the value after '@' in 'uses'
+      pipeline_branch: '47f21b45831991a2bf46eb82db1da26e6b748761' # v1.21.2 renovate: depName=Netcracker/qubership-test-pipelines
+      # ubuntu-latest ships Helm 4, whose server-side apply fails when upgrading from a
+      # released operator that took over the dbaas-postgres-adapter Service labels.
+      runner_type: ubuntu-24.04
     secrets:
       AWS_S3_ACCESS_KEY_ID: ${{secrets.AWS_S3_ACCESS_KEY_ID}}
       AWS_S3_ACCESS_KEY_SECRET: ${{secrets.AWS_S3_ACCESS_KEY_SECRET}}
@@ -48,4 +50,9 @@ jobs:
             exit 1
           fi
           echo "All tests completed successfully or not required"
-
+  Renovate-Approve:
+    needs: Pgskipper-Pipeline
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/renovate-approve.yaml

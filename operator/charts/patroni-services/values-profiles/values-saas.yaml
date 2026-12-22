@@ -1,0 +1,61 @@
+# SaaS profile: deployment through the cloud deployer with global.cloudIntegrationEnabled.
+# When cloud integration is on, the uppercase parameters below override the matching chart values
+# (DBaaS aggregator, credentials, storage class, S3 aliases, monitoring, and gateway). See templates/_helpers.tpl.
+
+postgresPassword: "p@ssWOrD1"
+
+global:
+  cloudIntegrationEnabled: true
+
+PAAS_PLATFORM: "KUBERNETES"
+NAMESPACE: "postgres"
+STORAGE_RWO_CLASS: "standard"
+INFRA_POSTGRES_ADMIN_USER: "postgres"
+INFRA_POSTGRES_ADMIN_PASSWORD: "p@ssWOrD1"
+INFRA_POSTGRES_FS_GROUP: 26
+MONITORING_ENABLED: true
+
+API_DBAAS_ADDRESS: "http://dbaas-aggregator.dbaas:8080"
+DBAAS_CLUSTER_DBA_CREDENTIALS_USERNAME: "cluster-dba"
+DBAAS_CLUSTER_DBA_CREDENTIALS_PASSWORD: "p@ssWOrD"
+
+CLOUD_BACKUP_STORAGE_LOCATION:
+  - name: default
+    spec:
+      storageBucket: backup
+      storageProvider: aws
+      storageRegion: us-east-1
+      storageServerUrl: "https://s3.amazonaws.com"
+      storageUsername: backup-user
+      default: true
+    secretContent:
+      storagePassword: backup-password
+
+GATEWAY_SYSTEM_TYPE: "gateway-api-default"
+GATEWAY_SYSTEM_NAME: "default-external-gateway"
+GATEWAY_SYSTEM_NAMESPACE: "gateway-system"
+
+INTERNAL_TLS_ENABLED: true
+GLOBAL_SECURITY_CONTEXT: true
+
+tls:
+  enabled: true
+  generateCerts:
+    enabled: true
+    clusterIssuerName: "pgskipper-cluster-issuer"
+
+backupDaemon:
+  install: true
+  storage:
+    type: provisioned
+    size: 10Gi
+
+metricCollector:
+  prometheusMonitoring: true
+  applyGrafanaDashboard: true
+dbaas:
+  install: true
+  pgHost: pg-patroni.postgres
+
+tests:
+  install: false

@@ -51,7 +51,7 @@ import (
 // PatroniCoreReconciler reconciles a PatroniCore object
 
 var (
-	MasterLabel                   = map[string]string{"pgtype": "master"}
+	MasterLabel                   = map[string]string{utils.PatroniPgTypeLabelKey: utils.PatroniRolePrimary}
 	patroniCoreOperatorLockCmName = "patroni-core-operator-lock"
 	backRestcontainerName         = "pgbackrest-sidecar"
 	stanzaUpgradeCommand          = "pgbackrest stanza-upgrade"
@@ -482,6 +482,7 @@ func (pr *PatroniCoreReconciler) createTestsPods(cr *qubershipv1.PatroniCore) er
 			}
 		case "Failed":
 			{
+				pr.helper.LogPodOutput(integrationTestsPod, helper.TestsPodLogTailLines)
 				return &deployerrors.TestsError{Msg: "Tests pod ended with an error."}
 			}
 		case "Running":
@@ -529,5 +530,5 @@ func (pr *PatroniCoreReconciler) failReconcile(reason string, err error, requeue
 	if requeue {
 		requireAfter = time.Minute
 	}
-	return reconcile.Result{RequeueAfter: requireAfter, Requeue: requeue}, err
+	return reconcile.Result{RequeueAfter: requireAfter}, err
 }

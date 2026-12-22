@@ -87,7 +87,7 @@ function handle_master_upgrade() {
 
     echo "[$(date +%Y-%m-%dT%H:%M:%S)] making chmod 750 to datadir"
 
-    chmod 750 "${MIGRATION_PATH}/${DATA_DIR}"
+    chmod 750 "/var/lib/pgsql/data/${DATA_DIR}"
 
     SHARED_PRELOAD_LIBRARIES=$(grep "shared_preload_libraries" "/var/lib/pgsql/data/${DATA_DIR}/postgresql.conf")
 
@@ -97,6 +97,18 @@ function handle_master_upgrade() {
     fi
 
     echo "${SHARED_PRELOAD_LIBRARIES}" >> "${MIGRATION_PATH}/tmp/pg/postgresql.conf"
+
+    WAL_LEVEL=$(grep "wal_level" "/var/lib/pgsql/data/${DATA_DIR}/postgresql.conf")
+    if [[ ! -z ${WAL_LEVEL} ]]; then
+        echo "wal_level found in PostgreSQL config, will use it"
+        echo "${WAL_LEVEL}" >> "${MIGRATION_PATH}/tmp/pg/postgresql.conf"
+    fi
+
+    OUTPUT_PLUGIN_LIBRARIES=$(grep "output_plugin_libraries" "/var/lib/pgsql/data/${DATA_DIR}/postgresql.conf")
+    if [[ ! -z ${OUTPUT_PLUGIN_LIBRARIES} ]]; then
+        echo "output_plugin_libraries found in PostgreSQL config, will use it"
+        echo "${OUTPUT_PLUGIN_LIBRARIES}" >> "${MIGRATION_PATH}/tmp/pg/postgresql.conf"
+    fi
 
     ls -la "${MIGRATION_PATH}"
 
@@ -118,29 +130,44 @@ function handle_master_upgrade() {
         exit 13
     fi
 
-    if [[ "$OPERATOR" =~ ^[Tt]rue$ ]]; then
-      echo "[$(date +%Y-%m-%dT%H:%M:%S)] using link parameter"
-      /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/pg_upgrade \
-      --link \
-      --old-datadir "/var/lib/pgsql/data/${DATA_DIR}" \
-      --new-datadir "$MIGRATION_PATH/tmp/pg" \
-      --old-bindir  "/usr/lib/postgresql/${PG_VERSION}/bin" \
-      --new-bindir  "/usr/lib/postgresql/${PG_VERSION_TARGET}/bin"
+    if [[ "${MIGRATION_PV_USED}" =~ ^[Tt]rue$ ]]; then
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] Migration PVC is used, using copy mode"
+        /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/pg_upgrade \
+        --old-datadir "/var/lib/pgsql/data/${DATA_DIR}" \
+        --new-datadir "$MIGRATION_PATH/tmp/pg" \
+        --old-bindir  "/usr/lib/postgresql/${PG_VERSION}/bin" \
+        --new-bindir  "/usr/lib/postgresql/${PG_VERSION_TARGET}/bin"
+    elif [[ "$OPERATOR" =~ ^[Tt]rue$ ]]; then
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] using link parameter"
+        /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/pg_upgrade \
+        --link \
+        --old-datadir "/var/lib/pgsql/data/${DATA_DIR}" \
+        --new-datadir "$MIGRATION_PATH/tmp/pg" \
+        --old-bindir  "/usr/lib/postgresql/${PG_VERSION}/bin" \
+        --new-bindir  "/usr/lib/postgresql/${PG_VERSION_TARGET}/bin"
     else
-      /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/pg_upgrade \
-      --old-datadir "/var/lib/pgsql/data/${DATA_DIR}" \
-      --new-datadir "$MIGRATION_PATH/tmp/pg" \
-      --old-bindir  "/usr/lib/postgresql/${PG_VERSION}/bin" \
-      --new-bindir  "/usr/lib/postgresql/${PG_VERSION_TARGET}/bin"
+        /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/pg_upgrade \
+        --old-datadir "/var/lib/pgsql/data/${DATA_DIR}" \
+        --new-datadir "$MIGRATION_PATH/tmp/pg" \
+        --old-bindir  "/usr/lib/postgresql/${PG_VERSION}/bin" \
+        --new-bindir  "/usr/lib/postgresql/${PG_VERSION_TARGET}/bin"
     fi
 
     EXIT_CODE=$?
     if [[ "$EXIT_CODE" -ne 0 ]]; then
-        echo "[$(date +%Y-%m-%dT%H:%M:%S)] Error! Can not proceed, because upgrade failed, exiting"
-        ls -al /var/lib/pgsql/data
-        echo "[$(date +%Y-%m-%dT%H:%M:%S)] Printing all of the logs:"
-        awk '{print}' /var/lib/pgsql/data/*.log
-#        cat pg_upgrade_server.log
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] Upgrade failed with exit code $EXIT_CODE"
+
+        LOG_DIR="$MIGRATION_PATH/tmp/pg/pg_upgrade_output.d"
+
+        if [[ -d "$LOG_DIR" ]]; then
+            echo "Printing last 100 lines of pg_upgrade dump logs:"
+
+            find "$LOG_DIR" -type f -name 'pg_upgrade_dump_*.log' \
+                -exec sh -c 'echo "=== $1 ==="; tail -n 100 "$1"' _ {} \;
+        else
+            echo "pg_upgrade log directory not found: $LOG_DIR"
+        fi
+
         exit 1
     fi
 
@@ -148,12 +175,19 @@ function handle_master_upgrade() {
     echo "[$(date +%Y-%m-%dT%H:%M:%S)] Sizing After Upgrade"
     du -sh /var/lib/pgsql/data/
 
-    rm -rf "/var/lib/pgsql/data/${DATA_DIR}"
-
-    echo "[$(date +%Y-%m-%dT%H:%M:%S)] moving new data to directory"
-    echo "[$(date +%Y-%m-%dT%H:%M:%S)] from -> $MIGRATION_PATH/tmp/pg"
-    echo "[$(date +%Y-%m-%dT%H:%M:%S)] to -> /var/lib/pgsql/data/${DATA_DIR}"
-    mv "$MIGRATION_PATH/tmp/pg" "/var/lib/pgsql/data/${DATA_DIR}"
+    if [[ "${MIGRATION_PV_USED}" =~ ^[Tt]rue$ ]]; then
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] copying new data to directory"
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] from -> $MIGRATION_PATH/tmp/pg"
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] to -> /var/lib/pgsql/data/${DATA_DIR}"
+        rm -rf "/var/lib/pgsql/data/${DATA_DIR}"
+        cp -a  "$MIGRATION_PATH/tmp/pg" "/var/lib/pgsql/data/${DATA_DIR}"
+    else
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] moving new data to directory"
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] from -> $MIGRATION_PATH/tmp/pg"
+        echo "[$(date +%Y-%m-%dT%H:%M:%S)] to -> /var/lib/pgsql/data/${DATA_DIR}"
+        rm -rf "/var/lib/pgsql/data/${DATA_DIR}"
+        mv "$MIGRATION_PATH/tmp/pg" "/var/lib/pgsql/data/${DATA_DIR}"
+    fi
 
     /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/pg_ctl start -D "/var/lib/pgsql/data/${DATA_DIR}"
 
@@ -176,7 +210,7 @@ function handle_master_upgrade() {
     [ -f /var/lib/pgsql/data/update_extensions.sql ] && psql --username=postgres --file=/var/lib/pgsql/data/update_extensions.sql postgres
 
     echo "[$(date +%Y-%m-%dT%H:%M:%S)] Running vacuumdb --all --analyze-in-stages"
-    /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/vacuumdb --username=postgres --all --analyze-in-stages
+    PGOPTIONS="-c default_transaction_read_only=off" /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/vacuumdb --username=postgres --all --analyze-in-stages
 
     /usr/lib/postgresql/"${PG_VERSION_TARGET}"/bin/pg_ctl stop -D "/var/lib/pgsql/data/${DATA_DIR}"
 
@@ -244,7 +278,7 @@ check_user
 
 check_pgsql_version
 
-if [[ "${TYPE}" == "master" ]]; then
+if [[ "${TYPE}" == "primary" ]]; then
     handle_master_upgrade
 elif [[ "${TYPE}" == "replica" ]]; then
     handle_replica_upgrade

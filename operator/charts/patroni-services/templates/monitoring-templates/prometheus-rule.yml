@@ -427,7 +427,7 @@ spec:
         severity: high
         namespace: {{ .Release.Namespace }}
         service: {{ .Release.Name }}
-{{- if .Values.postgresExporter.install }}
+{{- if (default dict .Values.postgresExporter).install }}
     - alert: PostgreSQL the percentage of transaction ID space used out
       annotations:
         description: The percentage of transaction ID space used out
@@ -443,7 +443,7 @@ spec:
       annotations:
         description: The replication slot wal size is more than allowed threshold in MB
         summary: The replication slot wal size is more than allowed threshold in MB
-      expr: pg_replicaiton_slots_monitoring_retained_wal{namespace="{{ .Release.Namespace }}"} / 1024 / 1024 > {{ default "1024" .Values.postgresExporter.prometheusRules.maxReplicationSlotWalSizeThreshold }}
+      expr: pg_replicaiton_slots_monitoring_retained_wal{namespace="{{ .Release.Namespace }}"} / 1024 / 1024 > {{ default "1024" (dig "prometheusRules" "maxReplicationSlotWalSizeThreshold" "" .Values.postgresExporter) }}
       for: {{ default "3m" .Values.metricCollector.prometheusRules.alertDelay }}
       labels:
         severity: high
@@ -451,10 +451,48 @@ spec:
         service: {{ .Release.Name }}
     - alert: PostgreSQL replication slot is not active for a long time
       annotations:
-        description: The replication slot is not active for a long time
-        summary: The replication slot is not active for a long time
-      expr: pg_replicaiton_slots_monitoring_retained_wal{namespace="{{ .Release.Namespace }}", active="false"} > -1
+        description: The physical replication slot is not active for a long time
+        summary: The physical replication slot is not active for a long time
+      expr: pg_replicaiton_slots_monitoring_retained_wal{namespace="{{ .Release.Namespace }}", active="false", slot_type="physical"} > -1
       for: {{ default "3m" .Values.metricCollector.prometheusRules.alertDelay }}
+      labels:
+        severity: high
+        namespace: {{ .Release.Namespace }}
+        service: {{ .Release.Name }}
+{{- end }}
+{{- if or (default dict .Values.queryExporter).install (default dict .Values.postgresExporter).install }}
+    - alert: PostgreSQLLogicalReplicationSlotInactive
+      annotations:
+        summary: PostgreSQL logical replication slot is inactive for 2 hours
+        description: |-
+          Cluster: {{ "{{ $labels.cluster_name }}" }}
+          PostgreSQL instance: {{ include "patroni.serviceName" . }}.{{ .Release.Namespace }}:5432
+          Namespace: {{ .Release.Namespace }}
+          Database: {{ "{{ $labels.database }}" }}
+          Slot: {{ "{{ $labels.slot_name }}" }}
+          Duration: At least 2 hours of observed inactivity
+      expr: |
+        max by (namespace, cluster_name, database, slot_name) (
+          max_over_time(pg_replication_slot_active{namespace="{{ .Release.Namespace }}"}[2h])
+        ) == 0
+        and changes((
+          max by (namespace, cluster_name, database, slot_name) (
+            pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"} >= 0
+          )
+        )[2h:1m]) == 0
+        and count_over_time((
+          max by (namespace, cluster_name, database, slot_name) (
+            pg_replication_slot_active{namespace="{{ .Release.Namespace }}"} >= 0
+            and pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"} >= 0
+          )
+        )[2h:1m]) >= 108
+        and max by (namespace, cluster_name, database, slot_name) (
+          pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"} >= 0
+          and pg_replication_slot_active{namespace="{{ .Release.Namespace }}"} == 0
+        ) == max by (namespace, cluster_name, database, slot_name) (
+          max_over_time(pg_replication_slot_confirmed_flush_lsn{namespace="{{ .Release.Namespace }}"}[5m] offset 2h) >= 0
+          and max_over_time(pg_replication_slot_active{namespace="{{ .Release.Namespace }}"}[5m] offset 2h) >= 0
+        )
       labels:
         severity: high
         namespace: {{ .Release.Namespace }}
@@ -522,4 +560,15 @@ spec:
         namespace: {{ .Release.Namespace }}
         service: {{ .Release.Name }}
 {{- end }}
+    - alert: PostgreSQL default partition size high
+      annotations:
+        description: PostgreSQL default partition size high
+        summary: >-
+          "Default partition \{\{ \$labels.relname \}\} of table \{\{ \$labels.parent_relname \}\} has exceeded the size threshold in namespace {{ .Release.Namespace }}."
+      expr: ma_pg_default_partition_size_bytes{namespace="{{ .Release.Namespace }}"} / ma_pg_default_partition_parent_size_bytes{namespace="{{ .Release.Namespace }}"} * 100 > {{ default "20" .Values.metricCollector.prometheusRules.defaultPartitionSizePercentThreshold }}
+      for: {{ default "3m" .Values.metricCollector.prometheusRules.alertDelay }}
+      labels:
+        severity: average
+        namespace: {{ .Release.Namespace }}
+        service: {{ .Release.Name }}
 {{ end }}

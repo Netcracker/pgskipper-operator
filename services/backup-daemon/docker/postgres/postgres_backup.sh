@@ -45,9 +45,9 @@ function do_backup() {
   fi
   log BACKUP_ID
   log "${BACKUP_ID}"
-  local validation_pipe="${BACKUP_DESTINATION_DIRECTORY}/pg-backup-${BACKUP_ID}.pipe"
-  local pg_basebackup_stderr_file="${BACKUP_DESTINATION_DIRECTORY}/pg-backup-${BACKUP_ID}.error.log"
-  local validation_stderr_file="${BACKUP_DESTINATION_DIRECTORY}/pg-backup-validation-${BACKUP_ID}.error.log"
+  local validation_pipe="/tmp/pg-backup-${BACKUP_ID}.pipe"
+  local pg_basebackup_stderr_file="/tmp/pg-backup-${BACKUP_ID}.error.log"
+  local validation_stderr_file="/tmp/pg-backup-validation-${BACKUP_ID}.error.log"
 
   register_delete_on_exit "${validation_pipe}" "${validation_stderr_file}" "${pg_basebackup_stderr_file}"
 
@@ -140,7 +140,11 @@ function main() {
   version="$(PGPASSWORD=$POSTGRES_PASSWORD psql -h "${POSTGRES_HOST}" -p "${POSTGRES_PORT}" -U "${POSTGRES_USER}" -d postgres -c "SHOW SERVER_VERSION;" -tA | egrep -o '[0-9]{1,}\.[0-9]{1,}' | awk 'NR==1 {print $1}')"
   REPLICATION_USER="replicator"
   log "version of pgsql server is: ${version}"
-  if python -c "import sys; sys.exit(0 if float("${version}") >= 18.0 else 1)"; then
+  if python -c "import sys; sys.exit(0 if float("${version}") >= 19.0 else 1)"; then
+    log "Using pgsql 19 bins for pg_basebackup"
+    PG_BASEBACKUP="/usr/lib/postgresql/19/bin/pg_basebackup"
+    BACKUP_NAME="pg_backup_${BACKUP_ID}.tar.gz"
+  elif python -c "import sys; sys.exit(0 if 18.0 <= float("${version}") < 19.0 else 1)"; then
     log "Using pgsql 18 bins for pg_basebackup"
     PG_BASEBACKUP="/usr/lib/postgresql/18/bin/pg_basebackup"
     BACKUP_NAME="pg_backup_${BACKUP_ID}.tar.gz"

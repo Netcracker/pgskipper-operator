@@ -33,7 +33,7 @@ import (
 	"github.com/Netcracker/pgskipper-operator/pkg/util"
 	"github.com/pkg/errors"
 	appsv1 "k8s.io/api/apps/v1"
-	v1 "k8s.io/api/core/v1"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -388,7 +388,7 @@ func UpdatePreloadLibraries(cr *qubershipv1.PatroniCore, preloadLibraries []stri
 }
 
 // Execute a command in a Patroni pod's specific container
-func (ph *PatroniHelper) ExecCmdOnPatroniPod(podName string, namespace string, command string) (string, string, error) {
+func (ph *PatroniHelper) ExecCmdOnPatroniPod(podName string, namespace string, command string, shell ...string) (string, string, error) {
 	var container string
 	if strings.Contains(podName, "pg-major-upgrade-check") {
 		container = "pg-upgrade-check"
@@ -402,21 +402,25 @@ func (ph *PatroniHelper) ExecCmdOnPatroniPod(podName string, namespace string, c
 		}
 		container = util.GetContainerNameForPatroniPod(podName, clusterName)
 	}
-	return ph.ExecCmdOnPod(podName, namespace, container, command)
+	return ph.ExecCmdOnPod(podName, namespace, container, command, shell...)
 }
 
-// Execute a command in any pod's container
-func (ph *PatroniHelper) ExecCmdOnPod(podName string, namespace string, container string, command string) (string, string, error) {
+// Execute a command in any pod's container. Uses /bin/sh unless shell is provided.
+func (ph *PatroniHelper) ExecCmdOnPod(podName string, namespace string, container string, command string, shell ...string) (string, string, error) {
 	client := ph.kubeClientSet
-	logger.Debug(fmt.Sprintf("Executing shell command: %s on pod %s, container %s", command, podName, container))
+	interpreter := "/bin/sh"
+	if len(shell) > 0 && shell[0] != "" {
+		interpreter = shell[0]
+	}
+	logger.Debug(fmt.Sprintf("Executing shell command: %s on pod %s with shell %s, container %s", command, podName, interpreter, container))
 
 	config, err := rest.InClusterConfig()
 	if err != nil {
 		panic(err.Error())
 	}
 
-	execParams := &v1.PodExecOptions{
-		Command:   []string{"/bin/sh", "-c", command},
+	execParams := &corev1.PodExecOptions{
+		Command:   []string{interpreter, "-c", command},
 		Container: container,
 		Stdin:     false,
 		Stdout:    true,
@@ -641,7 +645,7 @@ func (ph *PatroniHelper) StoreDataToCM(key string, value string) {
 		deploymentInfoCM.Data[key] = strings.TrimSpace(value)
 	} else {
 		logger.Warn("Can't to find config map deployment-info for update. Creating new one", zap.Error(err))
-		deploymentInfoCM = &v1.ConfigMap{
+		deploymentInfoCM = &corev1.ConfigMap{
 			ObjectMeta: metav1.ObjectMeta{
 				Name:      "deployment-info",
 				Namespace: namespace,
@@ -720,4 +724,91 @@ func (ph *PatroniHelper) GetStatefulSetIds(statefulsets []*appsv1.StatefulSet) (
 		ids = append(ids, statefulsetIdx)
 	}
 	return ids, nil
+}
+
+func (ph *PatroniHelper) ReloadPatroniIfLegacyLeader(clusterName, patroniConfigMapName, configMapKey string) error {
+	formerLeaderLabels := map[string]string{
+		util.PatroniPgTypeLabelKey: util.PatroniRoleMaster,
+	}
+	leaderPodList, err := ph.GetPodsByLabel(formerLeaderLabels)
+	if err != nil {
+		return err
+	}
+	if len(leaderPodList.Items) == 0 {
+		return nil
+	}
+	logger.Info("Legacy pgtype=master label detected, modifying and restarting patroni pods")
+
+	patroniConfigMap, err := ph.GetConfigMap(patroniConfigMapName)
+	if err != nil {
+		logger.Error("Failed to find patroni config map", zap.Error(err))
+		return err
+	}
+
+	patroniConfigMap, err = patroni.UpdateKubernetesSettings(patroniConfigMap, util.PatroniRolePrimary, configMapKey)
+	if err != nil {
+		logger.Error("Failed to update patroni config map", zap.Error(err))
+		return err
+	}
+
+	_, err = ph.CreateOrUpdateConfigMap(patroniConfigMap)
+	if err != nil {
+		logger.Error("Failed to update patroni config map", zap.Error(err))
+		return err
+	}
+
+	followerPods, err := ph.GetPodsByLabel(ReplicasLabel)
+	if err != nil {
+		return err
+	}
+
+	for _, pod := range followerPods.Items {
+		logger.Info(fmt.Sprintf("Restarting Patroni pod %s", pod.Name))
+		if err := ph.RestartPatroniPod(pod.Name); err != nil {
+			return err
+		}
+	}
+
+	if err := util.WaitForReplicas(ReplicasLabel, ph.cr.Spec.Patroni.Replicas-1); err != nil {
+		return err
+	}
+
+	for _, leaderPod := range leaderPodList.Items {
+		if err := ph.RestartPatroniPod(leaderPod.Name); err != nil {
+			return err
+		}
+	}
+
+	if err := util.WaitForPatroni(&ph.cr, MasterLabel, ReplicasLabel); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (ph *PatroniHelper) RestartPatroniPod(podName string) error {
+	return ph.RestartPatroniPodWithWait(podName, 0)
+}
+
+func (ph *PatroniHelper) RestartPatroniPodWithWait(podName string, waitTimeout time.Duration) error {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      podName,
+			Namespace: util.GetNameSpace(),
+		},
+	}
+	stsName := strings.TrimSuffix(pod.Name, "-0")
+	if err := ph.ScaleStatefulSet(stsName, 0); err != nil {
+		return err
+	}
+
+	if err := util.WaitDeletePod(pod); err != nil {
+		return err
+	}
+
+	time.Sleep(waitTimeout)
+
+	if err := ph.ScaleStatefulSet(stsName, 1); err != nil {
+		return err
+	}
+	return nil
 }

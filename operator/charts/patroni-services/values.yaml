@@ -153,6 +153,7 @@ metricCollector:
     # should be specified in bytes, default is set to 32MB
     replicationLagValue: 33554432
     largeObjectSizeThreshold: 104857600  # 100MB
+    defaultPartitionSizePercentThreshold: 20  # 20% of table size
     maxConnectionExceedPercentageThreshold: 90
     maxConnectionReachedPercentageThreshold: 80
     warnWaitEventTreshold: 5
@@ -192,7 +193,7 @@ backupDaemon:
   #  pgHost: pg-patroni.postgres-service
   # The eviction policy for backup daemon: period and action. The default value is 7d/delete.
   evictionPolicy: "7d/delete"
-  backupTimeout: 300
+  backupTimeout: 600
   granularEviction: "3600"
   encryption: false
   retainArchiveSettings: false
@@ -262,7 +263,7 @@ backupDaemon:
 
 pgBackRestExporter:
   install: false
-  image: ghcr.io/woblerr/pgbackrest_exporter:v0.21.0-alpine
+  image: ghcr.io/woblerr/pgbackrest_exporter:v0.25.0-alpine@sha256:aee70583e30ad3091d857537aa1eb4873d78ef9087dd945fcf768b587c2c663c
   resources:
     requests:
       cpu: 100m
@@ -306,6 +307,9 @@ dbaas:
   # Optional flag for PostgreSQL DBaaS Adapter deployment
   install: false
   multiUsers: true
+  declarativeRegistration:
+    # Namespace (CLOUD_NAMESPACE) of the DBaaS Operator. Defaults to the namespace extracted from API_DBAAS_ADDRESS.
+    operatorNamespace: ""
   # Docker Image that will be used for PostgreSQL DBaaS Adapter container
   dockerImage: ghcr.io/netcracker/pgskipper-docker-dbaas-adapter:main
   podLabels: {}
@@ -387,7 +391,7 @@ queryExporter:
 
 powaUI:
   install: false
-  dockerImage: docker.io/powateam/powa-web:5.0.2
+  dockerImage: docker.io/powateam/powa-web:5.3.1@sha256:92f743c95284189089c24c0b1c3d3c2c27995ed5cb5d38bbd7dabe852b902205
   #  podLabels: {}
 
   ingress:
@@ -422,7 +426,7 @@ replicationController:
 
 connectionPooler:
   install: false
-  dockerImage: docker.io/edoburu/pgbouncer:v1.25.1-p0
+  dockerImage: docker.io/edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
   replicas: 1
   config:
     databases:

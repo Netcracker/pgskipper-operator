@@ -1,0 +1,553 @@
+# Max profile: sets every parameter from values.schema.json and docs/public/installation.md
+# and enables every feature that can run together with the others.
+# Left out on purpose:
+# - externalDataBase and cloudSql switch the release to a managed database and conflict with Patroni.
+# - postgresExporter cannot run together with queryExporter.
+# - runTestsOnly skips the deployment step.
+# - nameOverride and fullnameOverride rename every resource.
+# Cloud integration overrides are covered by values-saas.yaml.
+
+pvc:
+  metadata:
+    annotations:
+      argocd.argoproj.io/sync-options: Prune=false
+
+postgresUser: postgres
+postgresPassword: "p@ssWOrD1"
+replicatorPassword: "replicator"
+
+podLabels:
+  app.kubernetes.io/part-of: postgres
+
+affinity:
+  podAntiAffinity:
+    preferredDuringSchedulingIgnoredDuringExecution:
+      - weight: 1
+        podAffinityTerm:
+          topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: postgres
+
+imagePullPolicy: IfNotPresent
+
+privateRegistry:
+  enabled: true
+  secrets:
+    - name: pgskipper-registry
+      create: true
+      registry: ghcr.io/netcracker
+      username: registry-user
+      password: registry-password
+      email: registry-user@example.com
+
+global:
+  cloudIntegrationEnabled: false
+
+serviceAccount:
+  create: true
+  name: "postgres-sa"
+
+operatorInit:
+  image: ghcr.io/netcracker/qubership-credential-manager:main
+
+operator:
+  image: ghcr.io/netcracker/pgskipper-operator:main
+  podLabels:
+    component: patroni-services-operator
+  securityContext:
+    runAsUser: 1000
+  waitTimeout: 15
+  reconcileRetries: 5
+  priorityClassName: "high-priority"
+  resources:
+    limits:
+      cpu: 200m
+      memory: 256Mi
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+
+consulRegistration:
+  host: "consul-service-consul-server.consul:8500"
+  serviceName: "postgres-service"
+  tags: [postgres, patroni]
+  meta:
+    team: dba
+  leaderTags: [leader]
+  leaderMeta:
+    pgtype: leader
+  checkInterval: "10s"
+  checkTimeout: "1s"
+  deregisterAfter: "100s"
+
+policies:
+  tolerations:
+    - key: "node.kubernetes.io/unreachable"
+      operator: "Exists"
+      effect: "NoExecute"
+      tolerationSeconds: 6000
+
+tls:
+  enabled: true
+  certificateSecretName: pg-cert
+  generateCerts:
+    enabled: true
+    clusterIssuerName: "pgskipper-cluster-issuer"
+    duration: 365
+    subjectAlternativeName:
+      additionalDnsNames:
+        - pg-patroni.postgres.example.com
+      additionalIpAddresses:
+        - 10.0.0.10
+  # Used only when generateCerts.enabled is false.
+  certificates:
+    tls_key: ""
+    tls_crt: ""
+    ca_crt: ""
+
+patroni:
+  clusterName: patroni
+  install: true
+  replicas: 3
+
+metricCollector:
+  install: true
+  dockerImage: ghcr.io/netcracker/pgskipper-docker-monitoring-agent:main
+  podLabels:
+    component: metric-collector
+  databaseConnectionLimits: 250
+  securityContext:
+    runAsUser: 1000
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 400m
+      memory: 512Mi
+  userPassword: "p@ssWOrD1"
+  influxDb:
+    user: admin
+    password: admin
+    host: "http://system-monitor"
+    database: "cloud_postgres"
+  prometheusRules:
+    backupAlertThreshold: 5
+    backupWarningThreshold: 20
+    alertDelay: 3m
+    maxLastBackupAge: 86400
+    locksThreshold: 500
+    queryMaxTimeThreshold: 3600
+    replicationLagValue: 33554432
+    largeObjectSizeThreshold: 104857600
+    defaultPartitionSizePercentThreshold: 20
+    maxConnectionExceedPercentageThreshold: 90
+    maxConnectionReachedPercentageThreshold: 80
+    warnWaitEventTreshold: 5
+    critWaitEventTreshold: 20
+    warnpctUsedThreshold: 50
+    standbyLagInBytesThreshold: 33554432
+    standbyLagInMsThreshold: 60000
+  collectionInterval: 60
+  scrapeTimeout: 20
+  telegrafPluginTimeout: 60
+  ocExecTimeout: 10
+  metricsProfile: dev
+  devMetricsInterval: 10
+  devMetricsTimeout: 10
+  prometheusMonitoring: true
+  applyGrafanaDashboard: true
+  priorityClassName: "high-priority"
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+
+backupDaemon:
+  install: true
+  dockerImage: ghcr.io/netcracker/pgskipper-docker-backup-daemon:main
+  podLabels:
+    component: backup-daemon
+  pgHost: pg-patroni.postgres
+  compressionLevel: 9
+  walArchiving: true
+  backupSchedule: "0 0/7 * * *"
+  granularBackupSchedule: "0 3 * * *"
+  databasesToSchedule: "postgres"
+  excludedExtensions: "pg_hint_plan,plpgsql"
+  evictionPolicy: "7d/delete"
+  evictionBinaryPolicy: "7d/delete"
+  archiveEvictionPolicy: "7d"
+  granularEviction: "3600"
+  useEvictionPolicyFirst: true
+  backupTimeout: 600
+  connectTimeout: "5"
+  jobFlag: "2"
+  allowPrefix: true
+  encryption: true
+  retainArchiveSettings: true
+  securityContext:
+    runAsUser: 1000
+    fsGroup: 1000
+  priorityClassName: "high-priority"
+  resources:
+    limits:
+      cpu: 500m
+      memory: 1Gi
+    requests:
+      cpu: 200m
+      memory: 512Mi
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+  storage:
+    type: provisioned
+    size: 50Gi
+    storageClass: standard
+    accessModes:
+      - ReadWriteOnce
+    annotations:
+      example.com/backup: "true"
+  externalPv:
+    name: external-nfs-pv
+    storageClass: "nfs"
+    capacity: 50Gi
+  s3Storage:
+    url: "https://minio.example.com"
+    accessKeyId: minio
+    secretAccessKey: minio123
+    bucket: backup
+    prefix: postgres
+    untrustedCert: true
+    region: us-east-1
+  s3Aliases:
+    - name: primary
+      spec:
+        storageBucket: backup
+        storageProvider: aws
+        storageRegion: us-east-1
+        storageServerUrl: "https://minio.example.com"
+        storageUsername: minio
+        default: true
+      secretContent:
+        storagePassword: minio123
+
+pgBackRest:
+  diffSchedule: "30 0/1 * * *"
+  incrSchedule: "30 0/1 * * *"
+  backupFromStandby: true
+
+pgBackRestExporter:
+  install: true
+  image: ghcr.io/woblerr/pgbackrest_exporter:v0.25.0-alpine@sha256:aee70583e30ad3091d857537aa1eb4873d78ef9087dd945fcf768b587c2c663c
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 200m
+      memory: 256Mi
+  securityContext:
+    runAsUser: 2001
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+  podLabels:
+    component: pgbackrest-exporter
+  env:
+    DATABASE_PARALLEL_PROCESSES: "1"
+    DATABASE_COUNT: "true"
+    DATABASE_COUNT_LATEST: "true"
+
+dbaas:
+  install: true
+  multiUsers: true
+  dockerImage: ghcr.io/netcracker/pgskipper-docker-dbaas-adapter:main
+  podLabels:
+    component: dbaas-adapter
+  securityContext:
+    runAsUser: 1000
+  pgHost: pg-patroni.postgres
+  pgPort: "5432"
+  dbName: postgres
+  readOnlyHost: pg-patroni-ro.postgres
+  apiVersion: v2
+  debug: true
+  updateRoles: true
+  extensions:
+    - "postgres_fdw"
+    - "pgcrypto"
+  updateExtensions: true
+  declarativeRegistration:
+    operatorNamespace: "dbaas"
+  aggregator:
+    registrationAddress: "http://dbaas-aggregator.dbaas:8080"
+    registrationUsername: "cluster-dba"
+    registrationPassword: "p@ssWOrD"
+    physicalDatabaseIdentifier: "postgres:postgres"
+  labels:
+    clusterName: "patroni"
+  adapter:
+    username: "dbaas-aggregator"
+    password: "dbaas-aggregator"
+    address: "http://dbaas-postgres-adapter.postgres:8080"
+  priorityClassName: "high-priority"
+  resources:
+    limits:
+      cpu: 300m
+      memory: 128Mi
+    requests:
+      cpu: 200m
+      memory: 64Mi
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+
+siteManager:
+  install: true
+  installSiteManagerCR: true
+  httpAuth:
+    enabled: true
+    smNamespace: "site-manager"
+    smServiceAccountName: "site-manager-sa"
+    tokenSessionTimeout: 5
+    smSecureAuth: true
+    customAudience: "sm-services"
+  activeClusterHost: "pg-patroni.postgres.svc.cluster-1.local"
+  activeClusterPort: 5432
+  standbyClusterHealthCheck:
+    retriesLimit: 3
+    failureRetriesLimit: 5
+    retriesWaitTimeout: 30
+
+queryExporter:
+  install: true
+  dockerImage: ghcr.io/netcracker/qubership-docker-query-exporter:main
+  securityContext:
+    runAsUser: 1000
+  podLabels:
+    component: query-exporter
+  pgHost: pg-patroni.postgres
+  pgPort: 5432
+  pgUser: query-exporter
+  pgPassword: "PaSsw0rDfoRExporT3r"
+  queryTimeout: 30
+  scrapeTimeout: 10
+  collectionInterval: 60
+  maxFailedTimeouts: 3
+  maxMasterConnections: 10
+  maxLogicalConnections: 1
+  selfMonitorDisabled: false
+  selfMonitorBuckets: "0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10"
+  excludeQueries:
+    - pg_lock_tree_query
+  customQueries:
+    enabled: true
+    namespacesList:
+      - postgres
+    labels:
+      query-exporter: "custom-queries"
+  resources:
+    requests:
+      cpu: 150m
+      memory: 128Mi
+    limits:
+      cpu: 300m
+      memory: 256Mi
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+
+powaUI:
+  install: true
+  dockerImage: docker.io/powateam/powa-web:5.3.1@sha256:92f743c95284189089c24c0b1c3d3c2c27995ed5cb5d38bbd7dabe852b902205
+  cookieSecret: "powa-cookie-secret"
+  podLabels:
+    component: powa-ui
+  ingress:
+    enabled: true
+    host: powa.example.com
+    gatewayType: legacy-ingress
+    gatewayName: default-external-gateway
+    gatewayNamespace: gateway-system
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  securityContext:
+    runAsUser: 1001
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+
+replicationController:
+  install: true
+  dockerImage: ghcr.io/netcracker/pgskipper-docker-replication-controller:main
+  podLabels:
+    component: replication-controller
+  resources:
+    limits:
+      cpu: 200m
+      memory: 64Mi
+    requests:
+      cpu: 200m
+      memory: 64Mi
+  securityContext:
+    runAsUser: 101
+  apiUser: replicator
+  apiPassword: paSsW0rdForReplicat!oN
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+
+connectionPooler:
+  install: true
+  dockerImage: docker.io/edoburu/pgbouncer:v1.26.1-p0@sha256:488422e38cff912895d0d65d8963fcd306e6ac589a724398b6eb8e294e94d624
+  replicas: 2
+  username: pgbouncer
+  password: pgbouncer
+  resources:
+    requests:
+      cpu: 200m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  config:
+    databases:
+      '*': "host=pg-patroni-direct port=5432"
+    pgbouncer:
+      listen_port: '6432'
+      listen_addr: '0.0.0.0'
+      auth_type: 'md5'
+      auth_file: '/etc/pgbouncer/userlist.txt'
+      auth_user: 'pgbouncer'
+      auth_query: 'SELECT p_user, p_password FROM public.lookup($1)'
+      ignore_startup_parameters: 'options,extra_float_digits'
+  securityContext:
+    runAsUser: 70
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+
+tracing:
+  enabled: true
+  host: "jaeger-collector.tracing.svc:4317"
+
+tests:
+  install: true
+  dockerImage: ghcr.io/netcracker/pgskipper-operator-tests:main
+  podLabels:
+    component: services-tests
+  ddImages: ""
+  runTestScenarios: "backupDaemonFull"
+  testList:
+    - check_pg_images
+  testScenarios:
+    patroniSimple:
+      - check_patroni_rest
+    patroniBasic:
+      - check_installation_patroni
+    patroniFull:
+      - check_installation_patroni
+      - check_rest_api_auth
+      - check_scale_down_replica
+      - check_scale_down_master
+      - check_delete_master
+      - check_manual_switchover
+    backupDaemonBasic:
+      - check_installation_backup_daemon
+    backupDaemonFull:
+      - check_installation_backup_daemon
+      - check_backup_api
+      - check_backup__no_metric_in_last_backup
+      - check_evict_api
+      - check_granular_api
+      - check_wal_archiving
+  resources:
+    requests:
+      cpu: 150m
+      memory: 256Mi
+    limits:
+      cpu: 300m
+      memory: 512Mi
+  affinity:
+    nodeAffinity:
+      preferredDuringSchedulingIgnoredDuringExecution:
+        - weight: 1
+          preference:
+            matchExpressions:
+              - key: node-role.kubernetes.io/worker
+                operator: Exists
+  atpReport:
+    enabled: true
+    atpStorage:
+      provider: "aws"
+      serverUrl: "https://s3.amazonaws.com"
+      serverUiUrl: "https://s3.console.aws.amazon.com"
+      bucket: "atp-reports"
+      region: "us-east-1"
+      username: "atp-user"
+      password: "atp-password"
+  atpReportViewUiUrl: "https://atp.example.com/reports"
+  environmentName: "pgskipper-operator-max"
+
+runTestsOnly: false
+
+INTERNAL_TLS_ENABLED: true
+GLOBAL_SECURITY_CONTEXT: true
+KUBE_FEATURE_WatchListClient: true
+
+CLOUD_PUBLIC_HOST: "k8s.default"
+NAMESPACE: "postgres"

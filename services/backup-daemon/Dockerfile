@@ -1,5 +1,5 @@
 # checkov:skip=CKV_DOCKER_3: Backward compatibility
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine3.23 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
 ENV GO111MODULE=on
 
@@ -13,7 +13,7 @@ RUN go mod tidy
 # Build
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o ./_output/bin/azure_restore ./cmd/main.go
 
-FROM ubuntu:22.04
+FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
 
 ENV PG_CLUSTER_NAME=common STORAGE_ROOT=/backup-storage EXTERNAL_STORAGE_ROOT=/external \
     LC_ALL=en_US.UTF-8 \
@@ -39,7 +39,7 @@ RUN apt-get --no-install-recommends install -y comerr-dev \
                        manpages-dev \
                        libkrb5-dev \
                        libsasl2-dev libldap2-dev libssl-dev \
-                       postgresql-13 postgresql-14 postgresql-15 postgresql-16 postgresql-17 postgresql-18 \
+                       postgresql-13 postgresql-14 postgresql-15 postgresql-16 postgresql-17 postgresql-18 postgresql-19 \
                        jq \
                        openssl curl \
                        awscli \
@@ -49,11 +49,8 @@ RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0
 
 COPY docker/requirements.txt /root/requirements.txt
 RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0 && \
-    python3 -m pip install --no-cache-dir -r /root/requirements.txt && \
     python3 -m pip install --upgrade pip && \
-    python3 -m pip install grpcio && \
-    python3 -m pip install opentelemetry-distro opentelemetry-exporter-otlp opentelemetry-api opentelemetry-sdk opentelemetry-instrumentation-flask && \
-    opentelemetry-bootstrap -a install && \
+    python3 -m pip install --no-cache-dir -r /root/requirements.txt && \
     python3 -m pip uninstall -y jaraco.context setuptools wheel && \
     rm -rf /usr/local/lib/python3.*/dist-packages/setuptools* \
            /usr/local/lib/python3.*/dist-packages/wheel* \

@@ -39,8 +39,10 @@ import (
 	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/util/wait"
 )
 
 var wg sync.WaitGroup
@@ -77,6 +79,12 @@ func (r *PatroniReconciler) Reconcile() error {
 	cr := r.cr
 	patroniSpec := cr.Spec.Patroni
 	patroniConfigMap := deployment.ConfigMapForPatroni(r.cluster.ClusterName, r.cluster.PatroniCM, r.cluster.ConfigMapKey)
+
+	if err := r.helper.ReloadPatroniIfLegacyLeader(r.cluster.ClusterName, patroniConfigMap.Name, r.cluster.ConfigMapKey); err != nil {
+		logger.Error("Patroni restart for primary label migration failed", zap.Error(err))
+		return err
+	}
+
 	isStandbyClusterPresent := patroni.IsStandbyClusterConfigurationExist(cr)
 	isPgbackrestUsed := cr.Spec.PgBackRest != nil
 
@@ -156,7 +164,6 @@ func (r *PatroniReconciler) Reconcile() error {
 		}
 
 	}
-
 	// find possible deployments by pods
 	// try to get master pod
 	masterPod, err = r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
@@ -211,6 +218,12 @@ func (r *PatroniReconciler) Reconcile() error {
 		}
 
 		if _, err := r.helper.IsHealthyWithTimeoutDuringUpdate(3*time.Minute, r.cluster.PatroniUrl, r.cluster.PgHost, statefulCount); err == nil {
+			if !isStandbyClusterPresent {
+				logger.Info("Sync replicator password before Patroni pod rollout")
+				if err := r.helper.SyncReplicatorPassword(r.cluster.PgHost); err != nil {
+					return err
+				}
+			}
 
 			// check locale version, because different versions can affect postgres data
 			localeVersion := r.helper.EnsureLocaleVersion(masterPod.Items[0].Name)
@@ -279,23 +292,9 @@ func (r *PatroniReconciler) Reconcile() error {
 				return err
 			}
 
-			// compare locale versions and run fix for collation in postres
-			updatedMasterPod, _ := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
-			newLocaleVersion := r.helper.GetLocaleVersionFromPod(updatedMasterPod.Items[0].Name)
-			pgVersion, err := strconv.ParseInt(r.helper.GetPGVersionFromPod(updatedMasterPod.Items[0].Name), 10, 64)
-			if err != nil {
-				logger.Error("cannot parse pg version")
+			if err := r.performLocaleUpgrade(cr, localeVersion); err != nil {
 				return err
 			}
-			if localeVersion != newLocaleVersion || cr.Spec.Patroni.ForceCollationVersionUpgrade {
-				logger.Warn(fmt.Sprintf("New os locale version is %s, but previous was %s. A collation version mismatch occurred in databases. Run locale fix script", newLocaleVersion, localeVersion))
-				err = r.runLocaleFixScript(pgVersion, newLocaleVersion, cr.Spec.Patroni.ForceCollationVersionUpgrade)
-				if err != nil {
-					return err
-				}
-				r.helper.StoreDataToCM("locale-version", newLocaleVersion)
-			}
-
 		} else {
 			logger.Error("Patroni cluster is not healthy. Skip Patroni update")
 			return err
@@ -331,12 +330,6 @@ func (r *PatroniReconciler) Reconcile() error {
 			return err
 		}
 	}
-	// Set replicator password from Secret
-	if isStandbyClusterPresent {
-		logger.Info("Standby detected; skipping replicator password sync")
-	} else if err := r.helper.SyncReplicatorPassword(r.cluster.PgHost); err != nil {
-		return err
-	}
 	// add necessary shared_preload_libraries and settings
 	if cr.Spec.Patroni.Powa.Install {
 		powa.UpdatePgSettings(cr)
@@ -345,11 +338,15 @@ func (r *PatroniReconciler) Reconcile() error {
 	// We decide to update preload libraries for exporter by default. In case of supplementary service separation
 	queryexporter.UpdatePreloadLibraries(cr)
 
+	// Validate and apply additional settings for use slots
+	r.applyUseSlotsAdditionalSettings(cr)
+
 	if err := patroni.UpdatePatroniParams(patroniSpec, r.cluster.PatroniUrl); err != nil {
 		logger.Error("Failed to update Patroni Params, exiting", zap.Error(err))
 		return err
 	}
-	if err := patroni.UpdatePostgreSQLParams(patroniSpec, r.cluster.PatroniUrl); err != nil {
+	pgVersion := r.getPostgreSQLServerVersion()
+	if err := patroni.UpdatePostgreSQLParams(patroniSpec, r.cluster.PatroniUrl, pgVersion); err != nil {
 		logger.Error("Failed to update PostgreSQL Params, exiting", zap.Error(err))
 		return err
 	}
@@ -427,6 +424,26 @@ func (r *PatroniReconciler) Reconcile() error {
 	return nil
 }
 
+func (r *PatroniReconciler) getPostgreSQLServerVersion() int64 {
+	selectors := []map[string]string{
+		r.cluster.PatroniMasterSelectors,
+		r.cluster.PatroniReplicasSelector,
+	}
+	for _, selector := range selectors {
+		pods, err := r.helper.GetPodsByLabel(selector)
+		if err != nil {
+			continue
+		}
+		for _, pod := range pods.Items {
+			version := r.helper.GetPGVersionFromPod(pod.Name)
+			if majorVersion, err := patroni.ParseMajorVersion(version); err == nil {
+				return majorVersion
+			}
+		}
+	}
+	return 0
+}
+
 func (r *PatroniReconciler) processPatroniServices(cr *v1.PatroniCore, patroniSpec *v1.Patroni) error {
 	logger.Info("patroni services reconcile started...")
 	if (patroniSpec.Dcs.Type == "etcd") || (patroniSpec.Dcs.Type == "etcd3") {
@@ -493,26 +510,28 @@ func (r *PatroniReconciler) processPatroniStatefulset(cr *v1.PatroniCore, deploy
 	}
 
 	patroniSpec := cr.Spec.Patroni
-	pvc := storage.NewPvc(fmt.Sprintf("%s-data-%v", opUtil.GetPatroniClusterName(cr.Spec.Patroni.ClusterName), deploymentIdx), patroniSpec.Storage, deploymentIdx)
-	if err := r.helper.CreatePvcIfNotExists(pvc); err != nil {
-		logger.Error(fmt.Sprintf("Cannot create pvc %s", pvc.Name), zap.Error(err))
-		return err
+
+	patroniPvcs := []*corev1.PersistentVolumeClaim{
+		storage.NewPvc(fmt.Sprintf("%s-data-%v", opUtil.GetPatroniClusterName(cr.Spec.Patroni.ClusterName), deploymentIdx), patroniSpec.Storage, deploymentIdx),
 	}
+
 	if patroniSpec.PgWalStorage != nil {
-		pvc := storage.NewPvc(fmt.Sprintf("%s-wals-data-%v", opUtil.GetPatroniClusterName(cr.Spec.Patroni.ClusterName), deploymentIdx), patroniSpec.PgWalStorage, deploymentIdx)
-		if err := r.helper.CreatePvcIfNotExists(pvc); err != nil {
-			logger.Error(fmt.Sprintf("Cannot create pvc %s", pvc.Name), zap.Error(err))
-			return err
-		}
+		patroniPvcs = append(patroniPvcs, storage.NewPvc(fmt.Sprintf("%s-wals-data-%v", opUtil.GetPatroniClusterName(cr.Spec.Patroni.ClusterName), deploymentIdx), patroniSpec.PgWalStorage, deploymentIdx))
 	}
+
 	if cr.Spec.PgBackRest != nil && strings.ToLower(cr.Spec.PgBackRest.RepoType) == "rwx" {
 		pgBackrestStorage := cr.Spec.PgBackRest.Rwx
 		pgBackrestStorage.AccessModes = []string{"ReadWriteMany"}
-		pvc = storage.NewPvc("pgbackrest-backups", pgBackrestStorage, 1)
-		if err := r.helper.CreatePvcIfNotExists(pvc); err != nil {
-			logger.Error(fmt.Sprintf("Cannot create pvc %s", pvc.Name), zap.Error(err))
+
+		pgBackrestPvc := storage.NewPvc("pgbackrest-backups", pgBackrestStorage, 1)
+		if err := r.helper.CreatePvcIfNotExists(pgBackrestPvc); err != nil {
+			logger.Error(fmt.Sprintf("Cannot create pvc %s", pgBackrestPvc.Name), zap.Error(err))
 			return err
 		}
+	}
+
+	if err := r.processPatroniPvcResize(patroniPvcs, deploymentIdx); err != nil {
+		return err
 	}
 
 	// check deployments
@@ -530,7 +549,7 @@ func (r *PatroniReconciler) processPatroniStatefulset(cr *v1.PatroniCore, deploy
 	}
 
 	// Add Secret Hash
-	err = manager.AddCredHashToPodTemplate(credentials.PostgresSecretNames, &patroniSfs.Spec.Template)
+	err = manager.AddCredHashToPodTemplate(credentials.PatroniSecretNames, &patroniSfs.Spec.Template)
 	if err != nil {
 		logger.Error(fmt.Sprintf("can't add secret HASH to annotations for %s", patroniSfs.Name), zap.Error(err))
 		return err
@@ -540,6 +559,161 @@ func (r *PatroniReconciler) processPatroniStatefulset(cr *v1.PatroniCore, deploy
 		logger.Error(fmt.Sprintf("Cannot create or update deployment %s", patroniSfs.Name), zap.Error(err))
 		return err
 	}
+	return nil
+}
+
+func (r *PatroniReconciler) processPatroniPvcResize(pvcs []*corev1.PersistentVolumeClaim, deploymentIdx int) error {
+	var resizingPvcs []*corev1.PersistentVolumeClaim
+	restartRequired := false
+
+	for _, pvc := range pvcs {
+		resizeInProgress, err := r.helper.CreateOrResizePvc(pvc)
+		if err != nil {
+			return err
+		}
+
+		if resizeInProgress {
+			resizingPvcs = append(resizingPvcs, pvc)
+		}
+	}
+
+	for _, pvc := range resizingPvcs {
+		logger.Info(fmt.Sprintf("Waiting for PVC %s resize state", pvc.Name))
+
+		pvcRestartRequired, err := r.helper.WaitForPvcResizeState(
+			pvc.Name,
+			pvc.Namespace,
+			pvc.Spec.Resources.Requests[corev1.ResourceStorage],
+		)
+		if err != nil {
+			return err
+		}
+
+		if pvcRestartRequired {
+			restartRequired = true
+		}
+	}
+
+	if !restartRequired {
+		return nil
+	}
+
+	statefulSetName := fmt.Sprintf("pg-%s-node%d", r.cluster.ClusterName, deploymentIdx)
+
+	podName := fmt.Sprintf("%s-0", statefulSetName)
+
+	if err := r.switchoverIfMaster(podName); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+
+	attempt := 1
+
+	for {
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timeout waiting for Patroni PVC resize")
+		default:
+		}
+
+		delay := 10 * time.Second * time.Duration(1<<(attempt-1))
+
+		logger.Info(fmt.Sprintf("Restarting StatefulSet %s to complete PVC resize, attempt %d, waiting %s", statefulSetName, attempt, delay))
+
+		if err := r.helper.RestartPatroniPodWithWait(podName, delay); err != nil {
+			return err
+		}
+
+		allResized := true
+
+		for _, pvc := range resizingPvcs {
+			desiredSize := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+
+			resized, err := r.helper.WaitForPvcCapacity(pvc.Name, pvc.Namespace, desiredSize, 30*time.Second)
+			if err != nil {
+				return err
+			}
+
+			if !resized {
+				allResized = false
+			}
+		}
+
+		if allResized {
+			return nil
+		}
+
+		attempt++
+	}
+}
+
+func (r *PatroniReconciler) switchoverIfMaster(podName string) error {
+	masterPods, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
+	if err != nil {
+		return err
+	}
+
+	if len(masterPods.Items) != 1 {
+		return fmt.Errorf("expected exactly one Patroni master, found %d", len(masterPods.Items))
+	}
+
+	currentMaster := masterPods.Items[0].Name
+
+	// Target node is already replica.
+	// Nothing to do.
+	if currentMaster != podName {
+		return nil
+	}
+
+	logger.Info(fmt.Sprintf("Patroni node %s is master, switchover is required before restart", podName))
+
+	replicaPods, err := r.helper.GetPodsByLabel(
+		r.cluster.PatroniReplicasSelector,
+	)
+	if err != nil {
+		return err
+	}
+
+	if len(replicaPods.Items) == 0 {
+		return fmt.Errorf("cannot restart Patroni master %s: no replica available for switchover", podName)
+	}
+
+	logger.Info(fmt.Sprintf("Switching Patroni master from %s", currentMaster))
+
+	if err := patroni.Switchover(r.cluster.PatroniUrl, currentMaster); err != nil {
+		return err
+	}
+
+	var newMaster string
+
+	if err := wait.PollUntilContextTimeout(context.Background(), time.Second, 2*time.Minute, true,
+		func(ctx context.Context) (bool, error) {
+			masters, err := r.helper.GetPodsByLabel(
+				r.cluster.PatroniMasterSelectors,
+			)
+			if err != nil {
+				return false, nil
+			}
+
+			if len(masters.Items) != 1 {
+				return false, nil
+			}
+
+			if masters.Items[0].Name == currentMaster {
+				return false, nil
+			}
+
+			newMaster = masters.Items[0].Name
+			return true, nil
+		},
+	); err != nil {
+		return fmt.Errorf("timeout waiting for new Patroni master after switchover from %s: %w", currentMaster, err)
+	}
+
+	logger.Info(fmt.Sprintf("Patroni switchover completed, new master is %s", newMaster))
+
 	return nil
 }
 
@@ -928,4 +1102,164 @@ func (r *PatroniReconciler) preparePgbackRest(cr *v1.PatroniCore, patroniConfigM
 		}
 	}
 	return nil
+}
+
+func (r *PatroniReconciler) performLocaleUpgrade(cr *v1.PatroniCore, localeVersion string) error {
+	// Compare locale versions and run the collation fix. Standby clusters only record the current version.
+	updatedMasterPod, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
+	if err != nil || len(updatedMasterPod.Items) == 0 {
+		logger.Error("Cannot read master pod for locale version update", zap.Error(err))
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("master pod is not available, cannot update locale version")
+	}
+	podName := updatedMasterPod.Items[0].Name
+	newLocaleVersion := r.helper.GetLocaleVersionFromPod(podName)
+	if patroni.IsStandbyClusterConfigurationExist(cr) {
+		if newLocaleVersion != localeVersion {
+			logger.Info(fmt.Sprintf("Updating locale version in deployment-info from %s to %s", localeVersion, newLocaleVersion))
+			r.helper.StoreDataToCM("locale-version", newLocaleVersion)
+		}
+		return nil
+	}
+
+	pgVersion, err := strconv.ParseInt(r.helper.GetPGVersionFromPod(podName), 10, 64)
+	if err != nil {
+		logger.Error("cannot parse pg version")
+		return err
+	}
+	if localeVersion != newLocaleVersion || cr.Spec.Patroni.ForceCollationVersionUpgrade {
+		logger.Warn(fmt.Sprintf("New os locale version is %s, but previous was %s. A collation version mismatch occurred in databases. Run locale fix script", newLocaleVersion, localeVersion))
+		err = r.runLocaleFixScript(pgVersion, newLocaleVersion, cr.Spec.Patroni.ForceCollationVersionUpgrade)
+		if err != nil {
+			return err
+		}
+		r.helper.StoreDataToCM("locale-version", newLocaleVersion)
+	}
+	return nil
+}
+
+func (r *PatroniReconciler) applyUseSlotsAdditionalSettings(cr *v1.PatroniCore) {
+	if cr.Spec == nil || cr.Spec.Patroni == nil || !cr.Spec.Patroni.UseSlots {
+		return
+	}
+
+	ensureMaxSlotWalKeepSize(cr)
+
+	masterPods, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)
+	if err != nil || len(masterPods.Items) == 0 {
+		logger.Warn("Cannot determine PostgreSQL version for useSlots companion settings; skipping")
+		return
+	}
+
+	versionStr := r.helper.GetPGVersion(masterPods.Items[0].Name)
+	if versionStr == "" {
+		logger.Warn("PostgreSQL version is empty; skipping useSlots companion settings")
+		return
+	}
+
+	pgVersion, err := strconv.ParseInt(versionStr, 10, 64)
+	if err != nil {
+		logger.Warn(fmt.Sprintf("Cannot parse PostgreSQL version %q; skipping useSlots companion settings", versionStr), zap.Error(err))
+		return
+	}
+
+	if pgVersion >= 17 {
+		logger.Info(fmt.Sprintf("useSlots is enabled on PostgreSQL %d; ensuring hot_standby_feedback=on and sync_replication_slots=on", pgVersion))
+		ensurePostgreSQLParam(cr, "hot_standby_feedback", "on")
+		ensurePostgreSQLParam(cr, "sync_replication_slots", "on")
+		return
+	}
+
+	logger.Info(fmt.Sprintf("useSlots is enabled on PostgreSQL %d; ensuring pg_failover_slots and hot_standby_feedback=on", pgVersion))
+	helper.UpdatePreloadLibraries(cr, []string{"pg_failover_slots"})
+	ensureSharedPreloadLibrary(cr, "pg_failover_slots")
+	ensurePostgreSQLParam(cr, "hot_standby_feedback", "on")
+}
+
+func ensureMaxSlotWalKeepSize(cr *v1.PatroniCore) {
+	if _, ok := getPostgreSQLParam(cr, "max_slot_wal_keep_size"); ok {
+		return
+	}
+
+	if cr.Spec.Patroni.Storage == nil || cr.Spec.Patroni.Storage.Size == "" {
+		logger.Warn("Cannot set max_slot_wal_keep_size: storage size is not configured")
+		return
+	}
+
+	qty, err := resource.ParseQuantity(cr.Spec.Patroni.Storage.Size)
+	if err != nil {
+		logger.Warn(fmt.Sprintf("Cannot parse storage size %q for max_slot_wal_keep_size", cr.Spec.Patroni.Storage.Size), zap.Error(err))
+		return
+	}
+
+	twentyPercent := opUtil.PercentOf(qty, 20)
+	twentyPercentBytes := twentyPercent.Value()
+	if twentyPercentBytes <= 0 {
+		logger.Warn("Computed max_slot_wal_keep_size from storage size is non-positive; skipping")
+		return
+	}
+
+	pgSize := formatBytesAsPgSize(twentyPercentBytes)
+	logger.Info(fmt.Sprintf("Setting max_slot_wal_keep_size to 20%% of storage size (%s) = %s", cr.Spec.Patroni.Storage.Size, pgSize))
+	ensurePostgreSQLParam(cr, "max_slot_wal_keep_size", pgSize)
+}
+
+func formatBytesAsPgSize(bytes int64) string {
+	const (
+		kb = 1024
+		mb = 1024 * kb
+		gb = 1024 * mb
+	)
+	switch {
+	case bytes >= gb && bytes%gb == 0:
+		return fmt.Sprintf("%dGB", bytes/gb)
+	case bytes >= mb:
+		return fmt.Sprintf("%dMB", bytes/mb)
+	case bytes >= kb:
+		return fmt.Sprintf("%dkB", bytes/kb)
+	default:
+		return fmt.Sprintf("%dB", bytes)
+	}
+}
+
+func getPostgreSQLParam(cr *v1.PatroniCore, key string) (string, bool) {
+	for _, param := range cr.Spec.Patroni.PostgreSQLParams {
+		normalized := strings.Replace(param, "=", ":", 1)
+		parts := strings.SplitN(normalized, ":", 2)
+		if strings.TrimSpace(parts[0]) != key {
+			continue
+		}
+		if len(parts) < 2 {
+			return "", true
+		}
+		return strings.TrimSpace(parts[1]), true
+	}
+	return "", false
+}
+
+func ensureSharedPreloadLibrary(cr *v1.PatroniCore, library string) {
+	for _, param := range cr.Spec.Patroni.PostgreSQLParams {
+		normalized := strings.Replace(param, "=", ":", 1)
+		parts := strings.SplitN(normalized, ":", 2)
+		if strings.TrimSpace(parts[0]) == "shared_preload_libraries" {
+			return
+		}
+	}
+	logger.Warn("Parameter shared_preload_libraries was not found, adding only library: " + library)
+	cr.Spec.Patroni.PostgreSQLParams = append(cr.Spec.Patroni.PostgreSQLParams, "shared_preload_libraries: "+library)
+}
+
+func ensurePostgreSQLParam(cr *v1.PatroniCore, key, value string) {
+	for i, param := range cr.Spec.Patroni.PostgreSQLParams {
+		normalized := strings.Replace(param, "=", ":", 1)
+		parts := strings.SplitN(normalized, ":", 2)
+		if strings.TrimSpace(parts[0]) != key {
+			continue
+		}
+		cr.Spec.Patroni.PostgreSQLParams[i] = key + ": " + value
+		return
+	}
+	cr.Spec.Patroni.PostgreSQLParams = append(cr.Spec.Patroni.PostgreSQLParams, key+": "+value)
 }

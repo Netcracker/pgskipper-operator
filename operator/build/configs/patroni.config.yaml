@@ -37,7 +37,7 @@ bootstrap:
       recovery_conf:
         restore_command: ''
       use_pg_rewind: true
-      use_slots: false
+      use_slots: ${PATRONI_USE_SLOTS}
     retry_timeout: ${PATRONI_RETRY_TIMEOUT}
     synchronous_mode: ${PATRONI_SYNCHRONOUS_MODE}
     ttl: ${PATRONI_TTL}
@@ -50,6 +50,7 @@ kubernetes:
   labels:
     app: ${PATRONI_CLUSTER_NAME}
   role_label: pgtype
+  leader_label_value: primary
   scope_label: app
   pod_ip: ${LISTEN_ADDR}
 postgresql:
@@ -76,10 +77,13 @@ postgresql:
 restapi:
   connect_address: ${LISTEN_ADDR}:8008
   listen: ${LISTEN_ADDR}:8008
+  authentication:
+    username: ${PATRONI_REST_API_USER}
+    password: ${PATRONI_REST_API_PASSWORD}
 tags:
   clonefrom: false
   nofailover: ${DR_MODE}
   noloadbalance: false
   nosync: false
 log:
-  level: WARNING
+  level: ${PATRONI_LOG_LEVEL}

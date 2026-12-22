@@ -215,6 +215,20 @@ metrics:
     - catalog_xmin
     - restart_lsn
     description: the diff between restart lsn and current lsn
+  pg_replication_slot_active:
+    type: gauge
+    labels:
+    - slot_name
+    - database
+    - cluster_name
+    description: Activity status of logical replication slot (1 active, 0 inactive)
+  pg_replication_slot_confirmed_flush_lsn:
+    type: gauge
+    labels:
+    - slot_name
+    - database
+    - cluster_name
+    description: WAL position confirmed by the logical replication consumer, in bytes
   pg_replication_is_replica:
     type: gauge
     description: replication replica or master
@@ -1217,21 +1231,45 @@ queries:
     databases:
     - master
     metrics:
-    - pg_stat_bgwriter_checkpoints_timed
-    - pg_stat_bgwriter_checkpoint_sync_time
-    - pg_stat_bgwriter_buffers_backend
     - pg_stat_bgwriter_buffers_alloc
     - pg_stat_bgwriter_stats_reset
-    - pg_stat_bgwriter_checkpoints_req
-    - pg_stat_bgwriter_checkpoint_write_time
-    - pg_stat_bgwriter_buffers_checkpoint
     - pg_stat_bgwriter_buffers_clean
     - pg_stat_bgwriter_maxwritten_clean
+    sql: SELECT current_database() as datname, buffers_alloc as pg_stat_bgwriter_buffers_alloc, stats_reset as pg_stat_bgwriter_stats_reset, buffers_clean as pg_stat_bgwriter_buffers_clean, maxwritten_clean as pg_stat_bgwriter_maxwritten_clean FROM pg_stat_bgwriter
+  pg_stat_bgwriter_checkpoint_query:
+    databases:
+    - master
+    metrics:
+    - pg_stat_bgwriter_checkpoints_timed
+    - pg_stat_bgwriter_checkpoints_req
+    - pg_stat_bgwriter_checkpoint_write_time
+    - pg_stat_bgwriter_checkpoint_sync_time
+    - pg_stat_bgwriter_buffers_checkpoint
+    sql: SELECT current_database() as datname, checkpoints_timed as pg_stat_bgwriter_checkpoints_timed, checkpoints_req as pg_stat_bgwriter_checkpoints_req, checkpoint_write_time as pg_stat_bgwriter_checkpoint_write_time, checkpoint_sync_time as pg_stat_bgwriter_checkpoint_sync_time, buffers_checkpoint as pg_stat_bgwriter_buffers_checkpoint FROM pg_stat_bgwriter
+  pg_stat_bgwriter_backend_query:
+    databases:
+    - master
+    metrics:
+    - pg_stat_bgwriter_buffers_backend
     - pg_stat_bgwriter_buffers_backend_fsync
-    sql: SELECT  current_database() as datname, checkpoints_timed as pg_stat_bgwriter_checkpoints_timed, checkpoints_req as pg_stat_bgwriter_checkpoints_req,
-      checkpoint_write_time as pg_stat_bgwriter_checkpoint_write_time, checkpoint_sync_time as pg_stat_bgwriter_checkpoint_sync_time, buffers_checkpoint as pg_stat_bgwriter_buffers_checkpoint, buffers_clean as pg_stat_bgwriter_buffers_clean,
-      maxwritten_clean as pg_stat_bgwriter_maxwritten_clean, buffers_backend as pg_stat_bgwriter_buffers_backend, buffers_backend_fsync as pg_stat_bgwriter_buffers_backend_fsync, buffers_alloc as pg_stat_bgwriter_buffers_alloc, stats_reset as pg_stat_bgwriter_stats_reset
-      FROM  pg_stat_bgwriter
+    sql: SELECT current_database() as datname, buffers_backend as pg_stat_bgwriter_buffers_backend, buffers_backend_fsync as pg_stat_bgwriter_buffers_backend_fsync FROM pg_stat_bgwriter
+  pg_stat_checkpointer_query:
+    databases:
+    - master
+    metrics:
+    - pg_stat_bgwriter_checkpoints_timed
+    - pg_stat_bgwriter_checkpoints_req
+    - pg_stat_bgwriter_checkpoint_write_time
+    - pg_stat_bgwriter_checkpoint_sync_time
+    - pg_stat_bgwriter_buffers_checkpoint
+    sql: SELECT current_database() as datname, num_timed as pg_stat_bgwriter_checkpoints_timed, num_requested as pg_stat_bgwriter_checkpoints_req, write_time as pg_stat_bgwriter_checkpoint_write_time, sync_time as pg_stat_bgwriter_checkpoint_sync_time, buffers_written as pg_stat_bgwriter_buffers_checkpoint FROM pg_stat_checkpointer
+  pg_stat_io_backend_query:
+    databases:
+    - master
+    metrics:
+    - pg_stat_bgwriter_buffers_backend
+    - pg_stat_bgwriter_buffers_backend_fsync
+    sql: SELECT current_database() as datname, COALESCE(sum(writes), 0) as pg_stat_bgwriter_buffers_backend, COALESCE(sum(fsyncs), 0) as pg_stat_bgwriter_buffers_backend_fsync FROM pg_stat_io WHERE backend_type = 'client backend'
   pg_stat_calls_query:
     databases:
     - master
@@ -1398,6 +1436,18 @@ queries:
     sql: SELECT slot_name, slot_type, active, active_pid, database, xmin, catalog_xmin,
       pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS pg_replicaiton_slots_monitoring_retained_wal, restart_lsn
       FROM pg_replication_slots
+  pg_replication_slot_active_query:
+    databases:
+    - master
+    master: true
+    metrics:
+    - pg_replication_slot_active
+    - pg_replication_slot_confirmed_flush_lsn
+    sql: SELECT slot_name, database, current_setting('cluster_name') AS cluster_name,
+      CASE WHEN active THEN 1 ELSE 0 END AS pg_replication_slot_active,
+      pg_wal_lsn_diff(confirmed_flush_lsn, '0/0') AS pg_replication_slot_confirmed_flush_lsn
+      FROM pg_replication_slots WHERE slot_type = 'logical'
+      AND NOT temporary AND NOT pg_is_in_recovery();
   pg_pash_query:
     databases:
     - master

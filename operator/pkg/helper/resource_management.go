@@ -38,6 +38,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/wait"
@@ -47,6 +48,9 @@ import (
 )
 
 const kubeSysAnnotations = "kubernetes.io"
+const customAnnotationsKey = "deployment.netcracker.com/custom-annotations"
+const pvcChangedByJobFromAnnotation = "pvc-changed-by-job-from"
+const TestsPodLogTailLines = int64(1000)
 
 var (
 	pythonServices        = []string{"postgres-backup-daemon"}
@@ -252,6 +256,34 @@ func (rm *ResourceManager) CreatePod(pod *corev1.Pod) error {
 	return nil
 }
 
+func (rm *ResourceManager) GetPodLogs(pod *corev1.Pod, container string, tailLines int64) (string, error) {
+	opts := &corev1.PodLogOptions{Container: container}
+	if tailLines > 0 {
+		opts.TailLines = &tailLines
+	}
+	logs, err := rm.kubeClientSet.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, opts).DoRaw(context.TODO())
+	if err != nil {
+		return "", err
+	}
+	return string(logs), nil
+}
+
+// LogPodOutput writes the last tailLines lines of every container in the pod
+// to stdout as one plain-text block between JSON start and end entries.
+// The JSON encoder escapes line breaks, so the block bypasses the logger.
+func (rm *ResourceManager) LogPodOutput(pod *corev1.Pod, tailLines int64) {
+	for _, container := range pod.Spec.Containers {
+		logs, err := rm.GetPodLogs(pod, container.Name, tailLines)
+		if err != nil {
+			logger.Error(fmt.Sprintf("Cannot get logs of container %s in pod %s", container.Name, pod.Name), zap.Error(err))
+			continue
+		}
+		logger.Info(fmt.Sprintf("Start of logs of container %s in pod %s (last %d lines)", container.Name, pod.Name, tailLines))
+		_, _ = fmt.Fprintln(os.Stdout, strings.TrimRight(logs, "\n"))
+		logger.Info(fmt.Sprintf("End of logs of container %s in pod %s", container.Name, pod.Name))
+	}
+}
+
 func (rm *ResourceManager) UpdateService(service *corev1.Service) error {
 	service.OwnerReferences = rm.GetOwnerReferences()
 	err := rm.kubeClient.Update(context.TODO(), service)
@@ -344,7 +376,7 @@ func (rm *ResourceManager) CreateOrUpdateService(service *corev1.Service) error 
 
 // This method performs delete and re-create deployment in case update was failed
 func (rm *ResourceManager) CreateOrUpdateDeploymentForce(deployment *appsv1.Deployment, waitStability bool) error {
-	if err := rm.CreateOrUpdateDeployment(deployment, true); err != nil {
+	if err := rm.CreateOrUpdateDeployment(deployment, waitStability); err != nil {
 		logger.Error(fmt.Sprintf("Cannot create deployment %s", deployment.Name), zap.Error(err))
 
 		if err = rm.DeleteDeployment(deployment.Name); err != nil {
@@ -353,7 +385,7 @@ func (rm *ResourceManager) CreateOrUpdateDeploymentForce(deployment *appsv1.Depl
 			if err = rm.WaitTillDeploymentDeleted(deployment); err != nil {
 				logger.Error(fmt.Sprintf("Deployment: %s was not deleted in time", deployment.Name), zap.Error(err))
 			}
-			if err = rm.CreateOrUpdateDeployment(deployment, true); err != nil {
+			if err = rm.CreateOrUpdateDeployment(deployment, waitStability); err != nil {
 				logger.Error(fmt.Sprintf("Cannot create deployment after delete %s", deployment.Name), zap.Error(err))
 			}
 		}
@@ -502,6 +534,46 @@ func (rm *ResourceManager) FindStatefulSet(statefulset *appsv1.StatefulSet) (*ap
 	return foundStSet, err
 }
 
+func pvcStorageSize(pvc *corev1.PersistentVolumeClaim) (resource.Quantity, bool) {
+	if pvc.Spec.Resources.Requests == nil {
+		return resource.Quantity{}, false
+	}
+	qty, ok := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+	return qty, ok
+}
+
+func checkPvcChangedByJobAnnotation(foundPvc, desiredPvc *corev1.PersistentVolumeClaim) (bool, error) {
+	if foundPvc.Annotations == nil {
+		return false, nil
+	}
+
+	previousSize, ok := foundPvc.Annotations[pvcChangedByJobFromAnnotation]
+	if !ok {
+		return false, nil
+	}
+
+	previousQty, err := resource.ParseQuantity(previousSize)
+	if err != nil {
+		return false, fmt.Errorf("failed to parse previous size: %w", err)
+	}
+
+	desiredQty, desiredOk := pvcStorageSize(desiredPvc)
+	foundQty, foundOk := pvcStorageSize(foundPvc)
+	if desiredOk && foundOk &&
+		previousQty.Cmp(desiredQty) == 0 && foundQty.Cmp(desiredQty) != 0 {
+		return false, fmt.Errorf(
+			"PVC %s was resized by shrink job from %s to %s but desired size is still %s",
+			foundPvc.Name, previousSize, foundQty.String(), desiredQty.String(),
+		)
+	}
+
+	delete(foundPvc.Annotations, pvcChangedByJobFromAnnotation)
+	if len(foundPvc.Annotations) == 0 {
+		foundPvc.Annotations = nil
+	}
+	return true, nil
+}
+
 func (rm *ResourceManager) CreatePvcIfNotExists(pvc *corev1.PersistentVolumeClaim) error {
 	foundPvc := &corev1.PersistentVolumeClaim{}
 	err := rm.kubeClient.Get(context.TODO(), types.NamespacedName{
@@ -534,6 +606,93 @@ func (rm *ResourceManager) CreatePvcIfNotExists(pvc *corev1.PersistentVolumeClai
 		}
 	}
 	return nil
+}
+
+func (rm *ResourceManager) CreateOrResizePvc(pvc *corev1.PersistentVolumeClaim) (bool, error) {
+	foundPvc := &corev1.PersistentVolumeClaim{}
+	preparePvcCustomAnnotations(pvc)
+	err := rm.kubeClient.Get(
+		context.TODO(),
+		types.NamespacedName{
+			Name:      pvc.Name,
+			Namespace: pvc.Namespace,
+		},
+		foundPvc,
+	)
+
+	if errors.IsNotFound(err) {
+		logger.Info(fmt.Sprintf("Creating %s PVC", pvc.Name))
+
+		if err := rm.kubeClient.Create(context.TODO(), pvc); err != nil {
+			return false, err
+		}
+
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	annotationChanged, err := checkPvcChangedByJobAnnotation(foundPvc, pvc)
+	if err != nil {
+		return false, err
+	}
+
+	currentSize := foundPvc.Spec.Resources.Requests[corev1.ResourceStorage]
+	desiredSize := pvc.Spec.Resources.Requests[corev1.ResourceStorage]
+
+	resizeInProgress := false
+	changed := annotationChanged
+
+	switch desiredSize.Cmp(currentSize) {
+	case 1:
+		logger.Info(fmt.Sprintf("Expanding PVC %s from %s to %s", pvc.Name, currentSize.String(), desiredSize.String()))
+
+		foundPvc.Spec.Resources.Requests[corev1.ResourceStorage] = desiredSize
+
+		resizeInProgress = true
+		changed = true
+
+	case 0:
+		capacity := foundPvc.Status.Capacity[corev1.ResourceStorage]
+
+		if !capacity.IsZero() && capacity.Cmp(desiredSize) < 0 {
+			logger.Info(fmt.Sprintf("PVC %s resize is still in progress: requested=%s capacity=%s", pvc.Name, desiredSize.String(), capacity.String()))
+
+			resizeInProgress = true
+		}
+
+	case -1:
+		return false, fmt.Errorf(
+			"PVC %s shrinking from %s to %s is not supported",
+			pvc.Name,
+			currentSize.String(),
+			desiredSize.String(),
+		)
+	}
+
+	// Preserve existing PVC behavior.
+	if len(foundPvc.OwnerReferences) > 0 {
+		foundPvc.OwnerReferences = nil
+		changed = true
+	}
+
+	if reconcilePvcCustomAnnotations(foundPvc, pvc) {
+		changed = true
+	}
+
+	// Nothing in PVC spec/metadata changed.
+	// Do not perform unnecessary Kubernetes Update().
+	if !changed {
+		return resizeInProgress, nil
+	}
+
+	if err := rm.kubeClient.Update(context.TODO(), foundPvc); err != nil {
+		return false, err
+	}
+
+	return resizeInProgress, nil
 }
 
 func (rm *ResourceManager) CreateSecretIfNotExists(secret *corev1.Secret) error {
@@ -700,7 +859,11 @@ func (rm *ResourceManager) UpdatePGService() error {
 			continue
 		}
 		svc.OwnerReferences = rm.GetOwnerReferences()
-		svc.Labels = rm.getLabels(svc.ObjectMeta)
+		// Helm owns the labels of chart-deployed services. Taking them over makes a
+		// later server-side apply, the Helm 4 default, fail with a field conflict.
+		if !slices.Contains(chartDeployedServices, svcName) {
+			svc.Labels = rm.getLabels(svc.ObjectMeta)
+		}
 		if err := rm.UpdateService(svc); err != nil {
 			logger.Error("error during update of pgService in resource_management.go", zap.Error(err))
 			return err
@@ -1039,6 +1202,87 @@ func (rm *ResourceManager) getLabels(meta metav1.ObjectMeta) map[string]string {
 	return mergedLabels
 }
 
+func getCustomAnnotationKeys(annotations map[string]string) []string {
+	var keys []string
+	for key := range annotations {
+		if key != customAnnotationsKey {
+			keys = append(keys, key)
+		}
+	}
+	slices.Sort(keys)
+	return keys
+}
+
+func preparePvcCustomAnnotations(pvc *corev1.PersistentVolumeClaim) {
+	customAnnotationKeys := getCustomAnnotationKeys(pvc.Annotations)
+	if len(customAnnotationKeys) == 0 {
+		return
+	}
+	if pvc.Annotations == nil {
+		pvc.Annotations = make(map[string]string)
+	}
+	pvc.Annotations[customAnnotationsKey] = strings.Join(customAnnotationKeys, ",")
+}
+
+func reconcilePvcCustomAnnotations(foundPvc, desiredPvc *corev1.PersistentVolumeClaim) bool {
+	changed := false
+	customAnnotationKeys := getCustomAnnotationKeys(desiredPvc.Annotations)
+	var previousCustomAnnotations []string
+	if foundPvc.Annotations != nil {
+		if value, exists := foundPvc.Annotations[customAnnotationsKey]; exists {
+			for _, key := range strings.Split(value, ",") {
+				key = strings.TrimSpace(key)
+				if key != "" {
+					previousCustomAnnotations = append(previousCustomAnnotations, key)
+				}
+			}
+		}
+	}
+	// Remove custom annotations which are no longer desired
+	for _, key := range previousCustomAnnotations {
+		if _, exists := desiredPvc.Annotations[key]; !exists {
+			delete(foundPvc.Annotations, key)
+			changed = true
+		}
+	}
+	// Add/update desired annotations.
+	if len(desiredPvc.Annotations) > 0 && foundPvc.Annotations == nil {
+		foundPvc.Annotations = make(map[string]string)
+	}
+
+	for key, value := range desiredPvc.Annotations {
+		if key == customAnnotationsKey {
+			continue
+		}
+
+		if foundPvc.Annotations[key] != value {
+			foundPvc.Annotations[key] = value
+			changed = true
+		}
+	}
+
+	// Update tracking annotation.
+	if len(customAnnotationKeys) > 0 {
+		value := strings.Join(customAnnotationKeys, ",")
+
+		if foundPvc.Annotations[customAnnotationsKey] != value {
+			foundPvc.Annotations[customAnnotationsKey] = value
+			changed = true
+		}
+	} else {
+		if _, exists := foundPvc.Annotations[customAnnotationsKey]; exists {
+			delete(foundPvc.Annotations, customAnnotationsKey)
+			changed = true
+		}
+	}
+
+	if len(foundPvc.Annotations) == 0 {
+		foundPvc.Annotations = nil
+	}
+
+	return changed
+}
+
 func (rm *ResourceManager) commonLabels(name string) map[string]string {
 	chartVersion := rm.GetChartVersion()
 	sessionId := rm.GetDeploymentSessionId()
@@ -1074,4 +1318,135 @@ func (rm *ResourceManager) commonLabels(name string) map[string]string {
 	}
 
 	return labels
+}
+
+func (rm *ResourceManager) WaitForPvcResizeState(pvcName string, namespace string, desiredSize resource.Quantity) (bool, error) {
+	restartRequired := false
+
+	err := wait.PollUntilContextTimeout(context.Background(), time.Second, 2*time.Minute, true,
+		func(ctx context.Context) (bool, error) {
+			currentPvc := &corev1.PersistentVolumeClaim{}
+
+			if err := rm.kubeClient.Get(
+				ctx,
+				types.NamespacedName{
+					Name:      pvcName,
+					Namespace: namespace,
+				},
+				currentPvc,
+			); err != nil {
+				return false, err
+			}
+
+			capacity := currentPvc.Status.Capacity[corev1.ResourceStorage]
+
+			if capacity.Cmp(desiredSize) >= 0 {
+				return true, nil
+			}
+
+			for _, condition := range currentPvc.Status.Conditions {
+				if condition.Type == corev1.PersistentVolumeClaimResizing ||
+					condition.Type == corev1.PersistentVolumeClaimFileSystemResizePending {
+
+					restartRequired = true
+					return true, nil
+				}
+			}
+
+			return false, nil
+		},
+	)
+
+	return restartRequired, err
+}
+
+func (rm *ResourceManager) WaitForPvcCapacity(pvcName string, namespace string, desiredSize resource.Quantity, timeout time.Duration) (bool, error) {
+	resized := false
+
+	err := wait.PollUntilContextTimeout(context.Background(), time.Second, timeout, true,
+		func(ctx context.Context) (bool, error) {
+			pvc := &corev1.PersistentVolumeClaim{}
+
+			if err := rm.kubeClient.Get(
+				ctx,
+				types.NamespacedName{
+					Name:      pvcName,
+					Namespace: namespace,
+				},
+				pvc,
+			); err != nil {
+				logger.Warn(
+					fmt.Sprintf("Failed to get PVC %s while waiting for resize, retrying", pvcName),
+					zap.Error(err),
+				)
+
+				return false, nil
+			}
+
+			capacity := pvc.Status.Capacity[corev1.ResourceStorage]
+
+			if capacity.Cmp(desiredSize) >= 0 {
+				logger.Info(fmt.Sprintf("PVC %s resize completed: capacity=%s", pvcName, capacity.String()))
+
+				resized = true
+				return true, nil
+			}
+
+			logger.Info(fmt.Sprintf("Waiting for PVC %s capacity: current=%s desired=%s", pvcName, capacity.String(), desiredSize.String()))
+
+			return false, nil
+		},
+	)
+
+	if err == context.DeadlineExceeded {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	return resized, nil
+}
+
+func (rm *ResourceManager) ScaleStatefulSet(name string, replicas int32) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		sts := &appsv1.StatefulSet{}
+
+		if err := rm.kubeClient.Get(
+			context.TODO(),
+			types.NamespacedName{
+				Name:      name,
+				Namespace: namespace,
+			},
+			sts,
+		); err != nil {
+			return err
+		}
+
+		sts.Spec.Replicas = &replicas
+
+		return rm.kubeClient.Update(context.TODO(), sts)
+	})
+}
+
+func (rm *ResourceManager) ScaleDeployment(name string, replicas int32) error {
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		deployment := &appsv1.Deployment{}
+
+		if err := rm.kubeClient.Get(
+			context.TODO(),
+			types.NamespacedName{
+				Name:      name,
+				Namespace: namespace,
+			},
+			deployment,
+		); err != nil {
+			return err
+		}
+
+		deployment.Spec.Replicas = &replicas
+
+		return rm.kubeClient.Update(context.TODO(), deployment)
+	})
 }

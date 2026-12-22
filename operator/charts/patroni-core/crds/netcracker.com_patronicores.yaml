@@ -42,6 +42,8 @@ spec:
                 type: boolean
               initDbParams:
                 type: string
+              useMigrationPvc:
+                type: boolean
             type: object
           metadata:
             type: object
@@ -2096,6 +2098,15 @@ spec:
                     type: string
                   image:
                     type: string
+                  patroniLogLevel:
+                    default: WARNING
+                    enum:
+                    - DEBUG
+                    - INFO
+                    - WARNING
+                    - ERROR
+                    - CRITICAL
+                    type: string
                   patroniParams:
                     items:
                       type: string
@@ -2505,6 +2516,8 @@ spec:
                       type: string
                     type: object
                   unlimited:
+                    type: boolean
+                  useSlots:
                     type: boolean
                 type: object
               pgBackRest:

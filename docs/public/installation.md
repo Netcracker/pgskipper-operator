@@ -170,6 +170,31 @@ Large means PostgreSQL `max_connections` equals to 2000.
 | Postgres Exporter | 0.5      | 0.250     | 0           |
 | **Total**         | **12.3** | **19.9**  | **450**     |
 
+### Resource Profiles
+
+Each chart ships `small`, `medium`, and `large` resource profiles that follow the HWE tables above:
+
+* `operator/charts/patroni-core/resource-profiles/<profile>.yaml`: Postgres Operator, Patroni, and tests.
+* `operator/charts/patroni-services/resource-profiles/<profile>.yaml`: Backup Daemon, DBaaS Adapter,
+  Monitoring Agent, Query Exporter, and tests.
+
+Pass the profile as an additional values file after your own values:
+
+```bash
+helm install patroni-core ./operator/charts/patroni-core \
+  -f <your-values>.yaml \
+  -f ./operator/charts/patroni-core/resource-profiles/small.yaml
+```
+
+Values that a profile does not set keep the chart defaults.
+
+Use the profiles for development and test environments only. For production, size resources from SVT results for
+the expected workload.
+
+In every profile, the Patroni memory request equals the memory limit. Patroni derives `shared_buffers`,
+`effective_cache_size`, and `work_mem` from the memory limit, so a lower request lets the scheduler place the pod on a
+node that cannot hold the configured PostgreSQL memory.
+
 ### Storage Recommendations
 
 In general, it's not recommended to run PostgreSQL on any type of NFS.
@@ -204,6 +229,8 @@ The general parameters used for the configurations are specified below.
 | postgresUser               | string | no        | postgres      | Specifies the name of the database superuser.                                          |
 | postgresPassword           | string | yes       | p@ssWOrD1      | Specifies the password for the database superuser.                                     |
 | replicatorPassword         | string | no        | replicator      | Specifies the password for the database replicator.                                    |
+| patroniRestApiUser         | string | no        | patroni         | Specifies the username for Patroni REST API authentication.                            |
+| patroniRestApiPassword     | string | no        | p@ssWOrD2       | Specifies the password for Patroni REST API authentication.                            |
 | serviceAccount.create      | bool   | no        | true          | Specifies whether a service account needs to be created.                               |
 | serviceAccount.name        | string | no        | postgres-sa   | Specifies name of the Service Account under which Postgres Operator will work.         |
 | runTestsOnly               | bool   | no        | false         | Indicates whether to run Integration Tests (skipping deploy step) only or not.         |
@@ -249,8 +276,9 @@ This sections describes all possible deploy parameters for Patroni component.
 | patroni.powa.install                  | bool                                                                            | no        | true                                                            | Indicates whether to configure POWA for PostgreSQL or not.                                                                  |
 | patroni.powa.password                 | string                                                                          | no        | Pow@pASsWORD                                                  | Specifies password for POWA user.                                                                                           |
 | patroni.pgHba                         | []string                                                                        | no        | n/a                                                             | Specifies additional configuration in pg_hba.conf.                                                                          |
+| patroni.useSlots                      | bool                                                                            | no        | false                                                            | Indicates whether Patroni creates and uses physical replication slots (`use_slots`). When enabled, the operator also sets `max_slot_wal_keep_size` from an explicit `max_slot_wal_keep_size` in `postgreSQLParams`, else to 20% of `patroni.storage.size`. On PostgreSQL major versions below 17, the operator also adds `pg_failover_slots` to `shared_preload_libraries` and sets `hot_standby_feedback` to `on`. On PostgreSQL 17 or newer, the operator sets `hot_standby_feedback` to `on` and `sync_replication_slots` to `on` (without `pg_failover_slots`). |
 | patroni.ignoreSlots                   | bool                                                                            | no        | true                                                            | Indicates whether Patroni should ignore custom Replication Slots or not.                                                    |
-| patroni.ignoreSlots.ignoreSlotsPrefix | string                                                                          | no        | "cdc_rs_"                                                           | Specifies prefix for ignore Replications slots.                                                                             |
+| patroni.ignoreSlotsPrefix             | string                                                                          | no        | `cdc_rs_`                                                       | Specifies one or more prefixes of replication slot names to ignore. Separate prefixes with commas, for example `cdc_rs_,dbaas_`. The operator trims spaces around each prefix and skips empty entries. |
 | patroni.storage.type                  | string                                                                          | yes       | n/a                                                             | Specifies the storage type. The possible values are `pv` and `provisioned`.                                                 |
 | patroni.storage.size                  | string                                                                          | yes       | n/a                                                             | Specifies size of Patroni PVCs.                                                                                             |
 | patroni.storage.storageClass          | string                                                                          | no        | n/a                                                             | Specifies storageClass that will be used for Patroni PVCs. Should be specified only in case of `provisioned` storageClass.  |
@@ -274,7 +302,8 @@ Patroni Core Operator includes majorUpgrade procedure.
 | Parameter                             | Type                                                                            | Mandatory | Default value                                                   | Description                                                                                                                 |
 |---------------------------------------|---------------------------------------------------------------------------------|-----------|-----------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------------|
 | patroni.majorUpgrade.enabled          | bool                                                                            | no        | false                                                           | Indicates whether to run majorUpgrade procedure or not.                                                                     |
-| patroni.majorUpgrade.initDbParams     | string                                                                          | no        | n/a                                                             | Specifies flags for [initdb command](https://www.postgresql.org/docs/current/app-initdb.html).                              |
+| patroni.majorUpgrade.initDbParams     | string                                                                          | no        | n/a                                                             | Specifies flags for [initdb command](https://www.postgresql.org/docs/current/app-initdb.html).                              |                                                                              |
+| patroni.majorUpgrade.useMigrationPvc  | bool                                                                            | no        | false                                                           | Runs the major upgrade on a temporary migration PVC instead of upgrading in place. Copies the whole data directory twice, so the downtime grows with database size. Requires `provisioned` storage. See [Migration PVC Mode](features/major-upgrade.md#migration-pvc-mode). |
 
 
 
@@ -403,6 +432,7 @@ This sections describes all possible deploy parameters for PostgreSQL Backup Dae
 | backupDaemon.evictionBinaryPolicy      | string                                                                          | no        | `7d/delete`   | The eviction policy for granular backups: period and action.                                                                                                                                                                                                                                           |
 | backupDaemon.archiveEvictionPolicy     | string                                                                          | no        | `7d`          | The eviction policy for wal files in case of Point In Time Recovery. Can be set as a time interval (min\h\d) or size (MB\GB). The limit is "soft," so the archive can keep files a little longer or take a little more space.                                                                          |
 | backupDaemon.connectTimeout | string | no | "5" | Specifies the PostgreSQL connection timeout in seconds. The value must be a numeric string, for example "5" or "60". If omitted, the default value "5" is used. |
+| backupDaemon.backupTimeout | int | no | 600 | Specifies the maximum timeout in seconds for a scheduled full backup worker process. The scheduler applies this value only after at least one previous backup completed and recorded `spent_time` metrics. On the first backup, or when metrics are unavailable, no timeout is enforced. When metrics exist, the effective timeout is the greater of this value and twice the duration of the previous backup. |
 | backupDaemon.storage.type              | string                                                                          | yes       | n/a           | Specifies the storage type. The possible values are `pv` and `provisioned` and `s3`.                                                                                                                                                                                                                   |
 | backupDaemon.storage.size              | string                                                                          | yes       | n/a           | Specifies size of PostgreSQL Backup Daemon PVC.                                                                                                                                                                                                                                                        |
 | backupDaemon.storage.storageClass      | string                                                                          | no        | n/a           | Specifies storageClass that will be used for PostgreSQL Backup Daemon PVC. Should be specified only in case of `provisioned` storageClass.                                                                                                                                                             |
@@ -476,6 +506,7 @@ This sections describes all possible deploy parameters for PostgreSQL DBaaS Adap
 | Parameter                                   | Type              | Mandatory | Default value                           | Description                                                                                                                                                          |
 |---------------------------------------------|-------------------|-----------|-----------------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | dbaas.install                               | bool              | no        | true                                    | Indicates whether to install PostgreSQL DBaaS Adapter component or not.                                                                                              |
+| dbaas.declarativeRegistration.operatorNamespace | string | no | "" | Namespace where the DBaaS Operator runs (must match its configured namespace). If empty, the chart extracts the namespace from the DBaaS aggregator address (`API_DBAAS_ADDRESS` or `dbaas.aggregator.registrationAddress`). Used when the `PhysicalDatabase` CRD is available. |
 | dbaas.resources.requests.memory             | string            | no        | 64Mi                                    | Specifies memory requests.                                                                                                                                           |
 | dbaas.resources.requests.cpu                | string            | no        | 200m                                    | Specifies cpu requests.                                                                                                                                              |
 | dbaas.resources.limits.memory               | string            | no        | 64Mi                                    | Specifies memory limits.                                                                                                                                             |
@@ -810,6 +841,33 @@ In restricted environments where the deployment user does **not** have cluster-w
 
 For pure installation, please, follow [Quick Start Guide](quickstart.md).
 
+### Declarative DBaaS physical database registration
+
+When the DBaaS team has installed the `PhysicalDatabase` CRD (`physicaldatabases.dbaas.netcracker.com`), the `patroni-services` Helm chart automatically enables declarative registration at render time. The chart creates a `PhysicalDatabase` custom resource and grants the DBaaS Operator access to the Adapter credentials Secret. The DBaaS Operator then registers the database with Aggregator; the Adapter's legacy self-registration is disabled.
+
+By default, the chart takes the DBaaS Operator namespace from the aggregator address. For example, `http://dbaas-aggregator.dbaas:8080` gives `dbaas`. If the address has no namespace part, or the DBaaS Operator runs in another namespace, set it in the **patroni-services** Helm values:
+
+```yaml
+dbaas:
+  install: true
+  declarativeRegistration:
+    operatorNamespace: dbaas
+```
+
+`operatorNamespace` must match the actual DBaaS Operator namespace. The chart assumes the DBaaS Operator ServiceAccount is named `dbaas-operator`; if your environment uses another name, update the chart's RoleBinding accordingly.
+
+**No `declarativeRegistration.enabled` parameter is needed.** If Helm does not detect the CRD during rendering, no `PhysicalDatabase` CR is created and the Adapter continues using legacy self-registration. If the CRD is installed after the release, upgrade/re-render the chart to switch modes. Ensure the DBaaS Operator is deployed and ready before relying on declarative registration: the existence of a CRD alone does not mean registration will complete.
+
+Verify after installation:
+
+```bash
+kubectl get crd physicaldatabases.dbaas.netcracker.com
+kubectl get physicaldatabases -A
+kubectl get physicaldatabase <cr-name> -n <postgres-namespace> -o yaml
+```
+
+Check the CR `status` to confirm that the DBaaS Operator has reconciled it; CR creation alone does not confirm registration in Aggregator.
+
 ## On-prem
 
 ### HA scheme
@@ -911,4 +969,3 @@ For more information on how to do the Major Upgrade of PostgreSQL, please, follo
       auth_query: 'SELECT p_user, p_password FROM public.lookup($1)'
       ignore_startup_parameters: 'options,extra_float_digits'
 ```
-

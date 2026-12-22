@@ -65,6 +65,7 @@ Check Disabled Auth With Restore Added Data After Backup
     ${RID_NEW}  ${EXPECTED_NEW}=  Insert Test Record  database=${db_name}_1
     Set To Dictionary  ${data}  backupId=${backup_id}
     Set To Dictionary  ${data}  databases=${array_db_name}
+    Set To Dictionary  ${data}  force=${True}
     ${json_data}=  Evaluate  json.dumps(${data})  json
     Create Session  postgres_backup_daemon  ${scheme}://postgres-backup-daemon:9000
     ${resp}=  POST On Session  postgres_backup_daemon  /restore/request  data=${json_data}  headers=${headers}
@@ -133,6 +134,7 @@ Check Enabled Auth With Restore Added Data After Backup
     log to console  DBs ARE DELETED
     Set To Dictionary  ${data}  backupId=${backup_id}
     Set To Dictionary  ${data}  databases=${array_db_name}
+    Set To Dictionary  ${data}  force=${True}
     ${json_data}=  Evaluate  json.dumps(${data})  json
     Create Session  postgres_backup_daemon  ${scheme}://postgres-backup-daemon:9000  auth=${auth}
     log to console  RESTORE DATA: ${json_data}

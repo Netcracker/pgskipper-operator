@@ -93,6 +93,7 @@ type Patroni struct {
 	PriorityClassName            string                   `json:"priorityClassName,omitempty"`
 	CreateEndpoint               bool                     `json:"createEndpoint,omitempty"`
 	SynchronousMode              bool                     `json:"synchronousMode,omitempty"`
+	UseSlots                     bool                     `json:"useSlots,omitempty"`
 	Dcs                          Dcs                      `json:"dcs,omitempty"`
 	Scope                        string                   `json:"scope,omitempty"`
 	Tags                         map[string]string        `json:"tags,omitempty"`
@@ -111,6 +112,9 @@ type Patroni struct {
 	PodAnnotations               map[string]string        `json:"podAnnotations,omitempty"`
 	ConfigMapAnnotations         map[string]string        `json:"configMapAnnotations,omitempty"`
 	PatroniResourcesLimitMemory  string                   `json:"patroniResourcesLimitMemory,omitempty"`
+	// +kubebuilder:validation:Enum=DEBUG;INFO;WARNING;ERROR;CRITICAL
+	// +kubebuilder:default=WARNING
+	PatroniLogLevel string `json:"patroniLogLevel,omitempty"`
 }
 
 type External struct {
@@ -149,6 +153,7 @@ type Upgrade struct {
 	Enabled            bool   `json:"enabled,omitempty"`
 	InitDbParams       string `json:"initDbParams,omitempty"`
 	DockerUpgradeImage string `json:"dockerUpgradeImage,omitempty"`
+	UseMigrationPvc    bool   `json:"useMigrationPvc,omitempty"`
 }
 
 type Powa struct {

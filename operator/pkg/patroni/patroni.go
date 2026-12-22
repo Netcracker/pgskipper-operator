@@ -21,6 +21,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -38,7 +41,11 @@ import (
 )
 
 var (
-	logger = util.GetLogger()
+	logger               = util.GetLogger()
+	outputPluginsDefault = []string{"pgoutput", "test_decoding", "decoderbufs"}
+	outputPluginMap      = map[string]string{
+		"pglogical": "pglogical_output",
+	}
 )
 
 type ClusterResponse struct {
@@ -46,6 +53,28 @@ type ClusterResponse struct {
 }
 
 type Members map[string]interface{}
+
+func AddPatroniBasicAuth(req *http.Request) {
+	switch req.Method {
+	case http.MethodPost, http.MethodPut, http.MethodDelete, http.MethodPatch:
+	default:
+		return
+	}
+	username := util.ReadSecretFile(util.PatroniRestApiCredsPath+"username", "")
+	password := util.ReadSecretFile(util.PatroniRestApiCredsPath+"password", "")
+	if username != "" && password != "" {
+		req.SetBasicAuth(username, password)
+	}
+}
+
+func patroniPost(client *http.Client, url string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPost, url, body)
+	if err != nil {
+		return nil, err
+	}
+	AddPatroniBasicAuth(req)
+	return client.Do(req)
+}
 
 func SetWalArchiving(spec qubershipv1.PatroniServicesSpec, patroniUrl string) error {
 	postgreSQLParams := map[string]interface{}{}
@@ -369,7 +398,7 @@ func updateStandbyClusterSettings(configMap *corev1.ConfigMap, settings interfac
 	return configMap, nil
 }
 
-func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error {
+func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string, pgVersion int64) error {
 	postgreSQLParams := map[string]interface{}{}
 	for _, param := range patroni.PostgreSQLParams {
 		param = strings.Replace(param, "=", ":", 1)
@@ -386,12 +415,19 @@ func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error
 		postgreSQLParams["password_encryption"] = constants.PasswordEncryption
 	}
 
+	if pgVersion > 0 {
+		setMd5PasswordWarnings(postgreSQLParams, pgVersion)
+	}
+
 	postgreSQL := map[string]interface{}{}
 
-	if len(postgreSQLParams) > 0 {
-		postgreSQL["parameters"] = postgreSQLParams
+	if err := updateOutputPluginLibraries(postgreSQLParams); err != nil {
+		logger.Error("Failed to update output plugin libraries", zap.Error(err))
 	}
+
+	postgreSQL["parameters"] = postgreSQLParams
 	postgreSQL["pg_hba"] = getPgHba(patroni.PgHba)
+	postgreSQL["use_slots"] = patroni.UseSlots
 
 	patchData := map[string]interface{}{
 		"postgresql": postgreSQL,
@@ -401,6 +437,24 @@ func UpdatePostgreSQLParams(patroni *patroniv1.Patroni, patroniUrl string) error
 		logger.Error("Failed to patch postgresql params via patroni", zap.Error(err))
 		return err
 	}
+	return nil
+}
+
+func updateOutputPluginLibraries(postgreSQLParams map[string]interface{}) error {
+	outputPlugins := slices.Clone(outputPluginsDefault)
+	for key, value := range postgreSQLParams {
+		if key == "shared_preload_libraries" {
+			sharedPreloadLibraries := strings.Split(value.(string), ",")
+			for _, library := range sharedPreloadLibraries {
+				library = strings.TrimSpace(library)
+				if outputPlugin, ok := outputPluginMap[library]; ok {
+					outputPlugins = append(outputPlugins, outputPlugin)
+				}
+			}
+			break
+		}
+	}
+	postgreSQLParams["output_plugin_libraries"] = strings.Join(outputPlugins, ", ")
 	return nil
 }
 
@@ -440,6 +494,7 @@ func UpdatePatroniConfig(values map[string]interface{}, patroniUrl string) error
 			logger.Error("Cannot prepare request for updating patroni", zap.Error(err))
 			return false, nil
 		}
+		AddPatroniBasicAuth(req)
 		resp, err := client.Do(req)
 		if err != nil {
 			logger.Error(fmt.Sprintf("Failed to patch postgresql params via patroni, %v, Retrying", resp), zap.Error(err))
@@ -524,7 +579,7 @@ func restartIfPending(patroniUrl string) error {
 			pendingRestart, ok := responseAsJson["pending_restart"]
 			if ok && pendingRestart.(bool) {
 				logger.Info("restartPending, will schedule restart of patroni")
-				resp, err = http.Post(patroniUrl+"restart", "", nil)
+				resp, err = patroniPost(&http.Client{}, patroniUrl+"restart", nil)
 				defer func() {
 					_ = resp.Body.Close()
 				}()
@@ -598,4 +653,77 @@ func GenerateLDAPConfig(cr *patroniv1.PatroniCore) []string {
 			ldapServer, ldapPort, ldapBasedn, ldapBinddn, ldapBindpasswd, ldapSearchAttribute,
 		),
 	}
+}
+
+func Switchover(patroniURL, leader string) error {
+	body := map[string]string{"leader": leader}
+
+	data, err := json.Marshal(body)
+	if err != nil {
+		return err
+	}
+
+	resp, err := patroniPost(http.DefaultClient, patroniURL+"switchover", bytes.NewBuffer(data))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < http.StatusOK ||
+		resp.StatusCode >= http.StatusMultipleChoices {
+
+		responseBody, _ := io.ReadAll(resp.Body)
+
+		return fmt.Errorf("patroni switchover failed: %s, response: %s", resp.Status, string(responseBody))
+	}
+
+	logger.Info(fmt.Sprintf("Patroni switchover from %s requested successfully", leader))
+
+	return nil
+}
+
+func UpdateKubernetesSettings(configMap *corev1.ConfigMap, labelValue string, configMapKey string) (*corev1.ConfigMap, error) {
+	var config map[string]interface{}
+	if err := yaml.Unmarshal([]byte(configMap.Data[configMapKey]), &config); err != nil {
+		logger.Error("Could not unmarshal patroni config map", zap.Error(err))
+		return configMap, err
+	}
+
+	kubernetes, ok := config["kubernetes"].(map[interface{}]interface{})
+	if !ok {
+		err := fmt.Errorf("invalid kubernetes configuration")
+		logger.Error(err.Error())
+		return configMap, err
+	}
+
+	kubernetes["leader_label_value"] = labelValue
+
+	result, err := yaml.Marshal(config)
+	if err != nil {
+		logger.Error("Could not marshal patroni config map", zap.Error(err))
+		return configMap, err
+	}
+
+	configMap.Data[configMapKey] = string(result)
+	return configMap, nil
+}
+
+func ParseMajorVersion(version string) (int64, error) {
+	version = strings.TrimSpace(version)
+	match := regexp.MustCompile(`^(\d+)`).FindStringSubmatch(version)
+	if match == nil {
+		return 0, fmt.Errorf("cannot parse postgresql version %q", version)
+	}
+	return strconv.ParseInt(match[1], 10, 64)
+}
+
+func setMd5PasswordWarnings(postgreSQLParams map[string]interface{}, pgVersion int64) {
+	if pgVersion < constants.Md5PasswordWarningsSupported {
+		return
+	}
+	if _, isMapContainsKey := postgreSQLParams[constants.Md5PasswordWarnings]; isMapContainsKey {
+		logger.Info("MD5 password warnings property set by CR")
+		return
+	}
+	postgreSQLParams[constants.Md5PasswordWarnings] = "off"
 }

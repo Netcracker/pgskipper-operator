@@ -36,6 +36,7 @@ spec:
     tags:
 {{ toYaml .Values.patroni.tags | indent 6 }}
     {{ end }}
+    useSlots: {{ default "false" .Values.patroni.useSlots }}
     {{ if .Values.patroni.createEndpoint }}
     synchronousMode: {{ default "false" .Values.patroni.synchronousMode }}
     createEndpoint: {{ default "false" .Values.patroni.createEndpoint }}
@@ -63,6 +64,7 @@ spec:
     configMapAnnotations:
       {{- toYaml .Values.patroni.configMapAnnotations | nindent 6 }}
     {{ end }}
+    patroniLogLevel: {{ .Values.patroni.patroniLogLevel }}
     replicas: {{ ( include "postgres.replicasCount" . ) }}
     image: {{ template "find_image" (dict "deployName" "pg_patroni" "SERVICE_NAME" "pg_patroni" "vals" .Values "default" .Values.patroni.dockerImage) }}
     patroniParams:
@@ -164,7 +166,7 @@ spec:
 {{ toYaml $walStorage | indent 6 }}
 {{ end }}
     forceCollationVersionUpgrade: {{ default "false" .Values.patroni.forceCollationVersionUpgrade }}
-{{- if .Values.patroni.ignoreSlots }}
+{{- if or .Values.patroni.ignoreSlots .Values.patroni.useSlots }}
     ignoreSlots: true
     ignoreSlotsPrefix: {{ default "cdc_rs_" .Values.patroni.ignoreSlotsPrefix }}
 {{- end }}
@@ -313,6 +315,7 @@ majorUpgrade:
   initDbParams: {{ .Values.majorUpgrade.initDbParams }}
   {{- end }}
   dockerUpgradeImage: {{ template "find_image" (dict "deployName" "pg_upgrade" "SERVICE_NAME" "pg_upgrade" "vals" .Values "default" .Values.majorUpgrade.dockerUpgradeImage) }}
+  useMigrationPvc: {{ .Values.majorUpgrade.useMigrationPvc | default false }}
   {{- else if .Values.patroni.majorUpgrade }}
 majorUpgrade:
   enabled: {{ .Values.patroni.majorUpgrade.enabled | default false }}
@@ -320,4 +323,5 @@ majorUpgrade:
   initDbParams: {{ .Values.patroni.majorUpgrade.initDbParams }}
   {{- end }}
   dockerUpgradeImage: {{ template "find_image" (dict "deployName" "pg_upgrade" "SERVICE_NAME" "pg_upgrade" "vals" .Values "default" .Values.patroni.majorUpgrade.dockerUpgradeImage) }}
+  useMigrationPvc: {{ .Values.patroni.majorUpgrade.useMigrationPvc | default false }}
 {{- end }}

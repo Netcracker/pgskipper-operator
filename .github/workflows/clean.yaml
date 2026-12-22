@@ -2,7 +2,7 @@ name: Remove Artifacts for deleted branch
 on: delete
 
 env:
-  TAG_NAME: ${{ github.event.ref_name }}
+  TAG_NAME: ${{ github.event.ref }}
 
 jobs:
   delete:
@@ -26,6 +26,8 @@ jobs:
             context: ""
           - name: pgskipper-docker-monitoring-agent
             context: ""
+          - name: pgskipper-docker-patroni-19
+            context: ""
           - name: pgskipper-docker-patroni-18
             context: ""
           - name: pgskipper-docker-patroni-17
@@ -46,19 +48,19 @@ jobs:
       - name: Prepare Tag
         run: echo "TAG_NAME=$(echo ${TAG_NAME} | sed 's@refs/heads/@@;s@/@_@g')" >> $GITHUB_ENV
       - name: Login to Docker Hub
-        uses: docker/login-action@9780b0c442fbb1117ed29e0efdff1e18412f7567 # v3.3.0
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${GITHUB_ACTOR}
           password: ${{secrets.GITHUB_TOKEN}}
       - name: Get package IDs for delete
         id: get-ids-for-delete
-        uses: Netcracker/get-package-ids@84bc8eb8bed50218be76e671b3a24c35a1300979
+        uses: Netcracker/get-package-ids@c449f3729452600e03bb2681cb2d4f47f88eb4c3 # v0.0.2
         with:
           component-name: ${{ matrix.component.name }}
           component-tag: ${{ env.TAG_NAME }}
           access-token: ${{secrets.GITHUB_TOKEN}}
-      - uses: actions/delete-package-versions@v5
+      - uses: actions/delete-package-versions@e5bc658cc4c965c472efe991f8beea3981499c55 # v5
         with:
           package-name: ${{ matrix.component.name }}
           package-type: 'container'

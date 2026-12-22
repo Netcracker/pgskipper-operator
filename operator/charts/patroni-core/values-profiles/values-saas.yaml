@@ -1,0 +1,32 @@
+# SaaS profile: deployment through the cloud deployer with global.cloudIntegrationEnabled.
+# When cloud integration is on, the uppercase parameters below override the matching chart values
+# (storage class, replica count, admin credentials, and fsGroup). See templates/_helpers.tpl.
+
+postgresPassword: "p@ssWOrD1"
+
+global:
+  cloudIntegrationEnabled: true
+
+STORAGE_RWO_CLASS: "standard"
+INFRA_POSTGRES_REPLICAS: 2
+INFRA_POSTGRES_ADMIN_USER: "postgres"
+INFRA_POSTGRES_ADMIN_PASSWORD: "p@ssWOrD1"
+INFRA_POSTGRES_FS_GROUP: 26
+
+INTERNAL_TLS_ENABLED: true
+GLOBAL_SECURITY_CONTEXT: true
+
+tls:
+  enabled: true
+  generateCerts:
+    enabled: true
+    clusterIssuerName: "pgskipper-cluster-issuer"
+
+patroni:
+  storage:
+    type: provisioned
+    size: 10Gi
+  applyPodDisruptionBudget: true
+
+tests:
+  install: false

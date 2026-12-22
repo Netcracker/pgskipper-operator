@@ -1,0 +1,8 @@
+patroni[kubernetes,etcd]>=4,<5
+prettytable>=3,<4
+psutil>=7,<8
+psycopg2==2.9.5
+python-dateutil>=3,<4
+requests>=2,<3
+six>=1,<2
+urllib3>=2,<3

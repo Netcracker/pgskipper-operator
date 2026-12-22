@@ -34,14 +34,16 @@ const (
 	postgresExporterDeploymentName = "postgres-exporter"
 	patroniCoreOperatorName        = "patroni-core-operator"
 
-	passwordKey        = "password"
-	PostgresSecretName = "postgres-credentials"
+	passwordKey          = "password"
+	PostgresSecretName   = "postgres-credentials"
+	ReplicatorSecretName = "replicator-credentials"
 )
 
 var (
 	logger = util.GetLogger()
 
 	PostgresSecretNames = []string{PostgresSecretName}
+	PatroniSecretNames  = []string{PostgresSecretName, ReplicatorSecretName}
 )
 
 func ChangeCredsCore(newSecret, oldSecret *corev1.Secret) error {

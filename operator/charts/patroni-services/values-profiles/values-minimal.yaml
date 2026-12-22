@@ -1,0 +1,83 @@
+# Minimal profile: the operator and the backup daemon only, with resource-profiles/small.yaml sizing.
+# Every other supporting service is off.
+
+postgresUser: postgres
+postgresPassword: "p@ssWOrD1"
+replicatorPassword: "replicator"
+
+imagePullPolicy: IfNotPresent
+
+global:
+  cloudIntegrationEnabled: false
+
+serviceAccount:
+  create: true
+  name: "postgres-sa"
+
+operator:
+  waitTimeout: 10
+  resources:
+    requests:
+      cpu: 50m
+      memory: 50Mi
+    limits:
+      cpu: 50m
+      memory: 50Mi
+
+tls:
+  enabled: false
+
+patroni:
+  clusterName: patroni
+  replicas: 1
+
+backupDaemon:
+  install: true
+  walArchiving: false
+  backupSchedule: "0 0/7 * * *"
+  evictionPolicy: "7d/delete"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 512Mi
+    limits:
+      cpu: 500m
+      memory: 768Mi
+  storage:
+    type: provisioned
+    size: 5Gi
+
+metricCollector:
+  install: false
+
+dbaas:
+  install: false
+
+siteManager:
+  install: false
+
+queryExporter:
+  install: false
+
+powaUI:
+  install: false
+
+replicationController:
+  install: false
+
+connectionPooler:
+  install: false
+
+pgBackRestExporter:
+  install: false
+
+tracing:
+  enabled: false
+
+tests:
+  install: false
+
+runTestsOnly: false
+
+INTERNAL_TLS_ENABLED: false
+GLOBAL_SECURITY_CONTEXT: true

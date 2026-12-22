@@ -348,6 +348,11 @@
           "type": "string",
           "default": "ghcr.io/netcracker/pgskipper-docker-patroni-16:main"
         },
+        "patroniLogLevel": {
+          "type": "string",
+          "default": "WARNING",
+          "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+        },        
         "podLabels": {
           "type": "object",
           "additionalProperties": {
@@ -378,6 +383,10 @@
         "synchronousMode": {
           "type": "boolean"
         },
+        "useSlots": {
+          "type": "boolean",
+          "default": false
+        },
         "createEndpoint": {
           "type": "boolean"
         },
@@ -407,7 +416,7 @@
           }
         },
         "resources": {
-          "$ref": "#/$defs/resourceRequirements"
+          "$ref": "#/$defs/patroniResourceRequirements"
         },
         "postgreSQLParams": {
           "type": "array",
@@ -520,7 +529,8 @@
           }
         },
         "unlimited": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "Not read by the chart. Use patroni.resources.unlimited."
         },
         "ignoreSlots": {
           "type": "boolean"
@@ -694,6 +704,10 @@
         "dockerUpgradeImage": {
           "type": "string",
           "default": "ghcr.io/netcracker/pgskipper-docker-upgrade:main"
+        },
+        "useMigrationPvc": {
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -764,6 +778,47 @@
         },
         "verifySsl": {
           "type": "boolean"
+        }
+      }
+    },
+    "patroniResourceRequirements": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "limits": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "claims": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "request": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "unlimited": {
+          "type": "boolean",
+          "default": false,
+          "description": "Skips CPU and memory limits for Patroni pods; only requests are set."
         }
       }
     },

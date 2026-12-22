@@ -69,7 +69,12 @@ rules:
 - apiGroups:
   - netcracker.com
   resources:
-  - '*'
+  - patronicores
+  - patronicores/status
+  - patronicores/finalizers
+  - patroniservices
+  - patroniservices/status
+  - patroniservices/finalizers
   verbs:
   - create
   - get
