@@ -27,6 +27,18 @@ Use repository source code and Helm templates as the source of truth.
 Check the appropriate CRD, controller, Helm template, and reconciler before
 modifying behavior. Core and Services are separate Helm releases.
 
+## Minimal Changes and Scope
+
+- Make only the changes necessary to solve the requested task.
+- Touch only the files the task needs, including required generated files
+  (`make generate`), tests, and doc/link updates. Do not reformat, rename, or
+  clean up unrelated code or comments.
+- Do not add speculative abstractions, extra flags, configuration options, or
+  features the user did not request.
+- Reuse existing helpers and patterns before adding new layers or dependencies.
+- Report unrelated issues you notice in your summary instead of fixing them in
+  the same change.
+
 ## Backward Compatibility
 
 - Changes to `PatroniCore` and `PatroniServices` CRDs must be additive:
