@@ -189,6 +189,7 @@ RUN apt-get update && \
      apt-get --no-install-recommends install -y libaom3) && \
     rm -rf /var/lib/apt/lists/*
 
+
 RUN mv /var/lib/postgresql /var/lib/pgsql
 
 RUN sed -i "s/postgres:!/postgres:*/" /etc/shadow && \

@@ -19,14 +19,10 @@ RUN --mount=type=cache,id=gomodcache,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o ./build/_output/bin/postgres-operator \
     -gcflags all=-trimpath=${GOPATH} -asmflags all=-trimpath=${GOPATH} ./cmd/pgskipper-operator
 
-FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
 ENV OPERATOR=/usr/local/bin/postgres-operator \
     USER_UID=1001
-
-# Upgrade zlib to fix CVE-2026-22184 (CRITICAL) and CVE-2026-27171 (MEDIUM)
-# Temporal fix, will be removed when alpine will be fixed
-RUN apk upgrade --no-cache zlib
 
 # install operator binary
 COPY --from=builder /workspace/build/_output/bin/postgres-operator ${OPERATOR}
