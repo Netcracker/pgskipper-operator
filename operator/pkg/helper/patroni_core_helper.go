@@ -584,25 +584,6 @@ func (ph *PatroniHelper) CreatePgAdminRole(pgHost string) error {
 	return nil
 }
 
-func (ph *PatroniHelper) AddStandbyClusterConfigurationConfigMap(patroniUrl string) error {
-	cr, err := ph.GetPostgresServiceCR()
-	if err != nil {
-		return err
-	}
-	coreCr, err := ph.GetPatroniCoreCR()
-	if err != nil {
-		return err
-	}
-	if cr.Spec == nil || cr.Spec.SiteManager == nil || cr.Spec.SiteManager.ActiveClusterHost == "" {
-		return fmt.Errorf("missing Site Manager active cluster host")
-	}
-	if coreCr.Spec == nil || coreCr.Spec.Patroni == nil {
-		return fmt.Errorf("missing PatroniCore configuration")
-	}
-	site := cr.Spec.SiteManager
-	return patroni.UpdateStandbyClusterConfiguration(coreCr, site.ActiveClusterHost, site.ActiveClusterPort, patroniUrl)
-}
-
 func (ph *PatroniHelper) ClearStandbyClusterConfigurationConfigMap(patroniUrl string) error {
 	logger.Info("Clear standby cluster configuration in patroni config map")
 	emptyStandbyClusterParm := map[string]interface{}{

@@ -30,7 +30,7 @@ Set `patroni.drPermanentSlot: true` in the existing `patroni-core` Helm values f
 
 Use the same `patroni.clusterName` on both sites when you customize the name. The slot name must match `^[a-z0-9_]{1,63}$`. If the cluster name doesn't match, the operator rejects the configuration before it creates the slot. Keep the slot enabled on both sites so either can serve as the WAL source after a switchover. If the remote standby falls behind, the slot retains WAL up to the configured checkpoint limit. Plan for the expected outage duration and available disk space using the [replication slot settings](../installation.md#replication-slots).
 
-On the standby site, nothing consumes the slot, so it can also retain WAL up to `max_slot_wal_keep_size`. Size the standby `pg_wal` volume for this limit. The operator doesn't restrict the slot with `cluster_type: primary`. With that restriction, Patroni would create the slot only after a site becomes active, so the slot wouldn't exist yet when the former active site attaches as the new standby. This behavior hasn't been verified with the DR switchover procedure.
+On the standby site, nothing consumes the slot, so it can also retain WAL up to `max_slot_wal_keep_size`. Size the standby `pg_wal` volume for this limit. The operator doesn't restrict the slot with `cluster_type: primary`. With that restriction, Patroni would create the slot only after a site becomes active, so the slot wouldn't exist yet when the former active site attaches as the new standby. Restricting the slot with `cluster_type: primary` was tested on PostgreSQL 18 and caused the DR switchover to fail because the required physical replication slot was missing on the standby site.
 
 ## Deployment Order
 

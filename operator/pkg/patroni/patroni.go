@@ -208,11 +208,6 @@ func ClearStandbyClusterConfigurationConfigMap(patroniUrl string) error {
 	return nil
 }
 
-func AddStandbyClusterConfigurationConfigMap(cr *patroniv1.PatroniCore, patroniUrl string) error {
-	standby := cr.Spec.Patroni.StandbyCluster
-	return UpdateStandbyClusterConfiguration(cr, standby.Host, standby.Port, patroniUrl)
-}
-
 func UpdateStandbyClusterConfiguration(cr *patroniv1.PatroniCore, host string, port int, patroniUrl string) error {
 	settings := GetStandbyClusterConfigurationWithHost(cr, host, port)
 	return UpdatePatroniConfig(map[string]interface{}{"standby_cluster": settings}, patroniUrl)
