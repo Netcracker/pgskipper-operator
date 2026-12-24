@@ -45,10 +45,10 @@ RUN apt-get --no-install-recommends install -y comerr-dev \
                        awscli \
                        vim \
                        locales
-RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0
+RUN python3 -m pip install -U setuptools==84.2.1 wheel==0.48.0
 
 COPY docker/requirements.txt /root/requirements.txt
-RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0 && \
+RUN python3 -m pip install -U setuptools==84.2.1 wheel==0.48.0 && \
     python3 -m pip install --upgrade pip && \
     python3 -m pip install --no-cache-dir -r /root/requirements.txt && \
     python3 -m pip uninstall -y jaraco.context setuptools wheel && \
