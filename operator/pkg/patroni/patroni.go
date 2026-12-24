@@ -196,6 +196,34 @@ func ClearStandbyClusterConfigurationConfigMap(patroniUrl string) error {
 	return nil
 }
 
+func ClearLegacyPrimarySlotName(patroniUrl string) error {
+	patroniUrl = strings.TrimSuffix(patroniUrl, "/")
+	config, err := GetPatroniCurrentConfig(patroniUrl)
+	if err != nil {
+		return err
+	}
+	standby, _ := config["standby_cluster"].(map[string]interface{})
+	if _, exists := standby["primary_slot_name"]; !exists {
+		return nil
+	}
+
+	body := strings.NewReader(`{"standby_cluster":{"primary_slot_name":null}}`)
+	req, err := http.NewRequest(http.MethodPatch, patroniUrl+"/config", body)
+	if err != nil {
+		return err
+	}
+	AddPatroniBasicAuth(req)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("failed to clear primary_slot_name: %s", resp.Status)
+	}
+	return nil
+}
+
 func AddStandbyClusterConfigurationConfigMap(cr *patroniv1.PatroniCore, patroniUrl string) error {
 	logger.Info("Add standby cluster configuration in patroni config map")
 	standbyClusterParm := map[string]interface{}{
@@ -340,7 +368,6 @@ func GetStandbyClusterConfigurationWithHost(cr *patroniv1.PatroniCore, host stri
 	standbyClusterConfiguration := map[string]interface{}{
 		"host":                   standbyCluster.Host,
 		"port":                   standbyCluster.Port,
-		"primary_slot_name":      util.GetPatroniClusterName(cr.Spec.Patroni.ClusterName),
 		"create_replica_methods": []string{"basebackup"},
 	}
 

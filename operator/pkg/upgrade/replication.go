@@ -34,11 +34,9 @@ var (
 	replicationSlotsLagTimeout    = 30 * time.Minute
 	upgradeReplicationDatabasesCM = "databases"
 	replicationSlotsQuery         = `SELECT slot_name, slot_type, COALESCE(database, ''), active,
-										CASE WHEN slot_type = 'logical'
-     									THEN COALESCE(pg_wal_lsn_diff($1::pg_lsn, confirmed_flush_lsn), 0)
-     									ELSE COALESCE(pg_wal_lsn_diff($1::pg_lsn, restart_lsn), 0)
-										END AS lag
-										FROM pg_replication_slots`
+										COALESCE(pg_wal_lsn_diff($1::pg_lsn, confirmed_flush_lsn), 0) AS lag
+										FROM pg_replication_slots
+										WHERE slot_type = 'logical'`
 
 	terminateQuery = `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '%s' AND pid <> pg_backend_pid()`
 	restoreROQuery = `ALTER DATABASE "%s" SET default_transaction_read_only = off`
@@ -190,7 +188,7 @@ func (u *Upgrade) HandleReplicationSlotsBeforeUpgrade(pgHost, clusterName string
 		return err
 	}
 	if len(slots) == 0 {
-		logger.Info("No replication slots found. Safe to proceed with upgrade.")
+		logger.Info("No logical replication slots found. Safe to proceed with upgrade.")
 		return nil
 	}
 
