@@ -1,4 +1,4 @@
-FROM ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 USER root
 
@@ -188,6 +188,7 @@ RUN apt-get update && \
     (apt-get --no-install-recommends install -y libaom3=3.3.0-1ubuntu0.1 || \
      apt-get --no-install-recommends install -y libaom3) && \
     rm -rf /var/lib/apt/lists/*
+
 
 RUN mv /var/lib/postgresql /var/lib/pgsql
 
