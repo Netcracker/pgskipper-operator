@@ -15,7 +15,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o ./_output/bin/me
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS base
 COPY --from=builder /workspace/_output/bin/metrics /monitor/
 
-RUN apk upgrade --no-cache && apk add --no-cache curl
+RUN apk add --upgrade --no-cache curl
 
 RUN chmod +x -R /monitor/ && ln -s /lib /lib64
 
