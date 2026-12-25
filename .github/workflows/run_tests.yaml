@@ -20,7 +20,7 @@ jobs:
           - build.yaml
     steps:
       - name: Wait for ${{ matrix.workflow_name }}
-        uses: netcracker/qubership-workflow-hub/actions/wait-for-workflow@2ce06b6025299e677e945f75bd627b13e6b82e49 # v3.2.0
+        uses: netcracker/qubership-workflow-hub/actions/wait-for-workflow@4db2f6be38c74391f8206c813febc187f2b7afeb # v3.3.0
         with:
           workflow: ${{ matrix.workflow_name }}
           token: ${{ secrets.GITHUB_TOKEN }}
