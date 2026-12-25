@@ -16,6 +16,8 @@ RUN env GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=1 go build -o /build/_outp
 # The runtime image has no Go toolchain, module cache, or source code.
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
+RUN apk upgrade --no-cache
+
 ENV EXPORTER_FILE=/usr/local/bin/query-exporter \
     USER_UID=1001
 
