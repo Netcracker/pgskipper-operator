@@ -79,13 +79,24 @@ func (r *PatroniReconciler) Reconcile() error {
 	cr := r.cr
 	patroniSpec := cr.Spec.Patroni
 	patroniConfigMap := deployment.ConfigMapForPatroni(r.cluster.ClusterName, r.cluster.PatroniCM, r.cluster.ConfigMapKey)
-
 	if err := r.helper.ReloadPatroniIfLegacyLeader(r.cluster.ClusterName, patroniConfigMap.Name, r.cluster.ConfigMapKey); err != nil {
 		logger.Error("Patroni restart for primary label migration failed", zap.Error(err))
 		return err
 	}
 
 	isStandbyClusterPresent := patroni.IsStandbyClusterConfigurationExist(cr)
+
+	if isStandbyClusterPresent && patroniSpec.UseSlots {
+		pods, err := r.helper.GetPodsByLabel(r.cluster.PatroniLabels)
+		if err != nil {
+			return err
+		}
+		if len(pods.Items) > 0 {
+			if err := patroni.ClearLegacyPrimarySlotName(r.cluster.PatroniUrl); err != nil {
+				return err
+			}
+		}
+	}
 	isPgbackrestUsed := cr.Spec.PgBackRest != nil
 
 	masterPod, err := r.helper.GetPodsByLabel(r.cluster.PatroniMasterSelectors)

@@ -385,7 +385,7 @@
         },
         "useSlots": {
           "type": "boolean",
-          "default": false
+          "default": true
         },
         "createEndpoint": {
           "type": "boolean"
