@@ -17,7 +17,7 @@ google-api-core==2.46.2
 google-api-python-client==2.204.1
 google-auth==2.63.7
 google-auth-httplib2==0.4.4
-googleapis-common-protos==1.75.4
+googleapis-common-protos==1.76.0
 gunicorn==27.0.1
 httplib2==0.32.1
 idna==3.22
