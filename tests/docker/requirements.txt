@@ -1,6 +1,6 @@
 allure-robotframework==2.16.2
 aniso8601==10.0.1
-cachetools==4.2.4
+cachetools==8.0.5
 certifi==2026.11.20
 charset-normalizer==3.4.7
 click==8.5.1
