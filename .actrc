@@ -1,0 +1,4 @@
+-W .github/workflows/build.yaml
+-j build
+--container-architecture=linux/amd64
+-P ubuntu-latest=catthehacker/ubuntu:act-latest

@@ -136,10 +136,6 @@ spec:
     externalPv: {{ toYaml .Values.backupDaemon.externalPv | nindent 6 }}
   {{ end }}
 {{ end }}
-{{ if .Values.consulRegistration }}
-  consulRegistration:
-{{ toYaml .Values.consulRegistration | indent 4 }}
-{{ end }}
 {{ if .Values.externalDataBase }}
   externalDataBase:
     type: "{{ .Values.externalDataBase.type }}"

@@ -77,7 +77,7 @@ verify-helm:
 		helm lint "$$chart"; \
 		echo "==> Helm template: $$chart"; \
 		helm template "$$(basename "$$chart")" "$$chart" > /dev/null; \
-		for profile in "$$chart"/values-profiles/values-*.yaml; do \
+		for profile in "$$chart"/value-profiles/values-*.yaml; do \
 			echo "==> Checking Helm values profile $$profile"; \
 			helm lint "$$chart" -f "$$profile"; \
 			helm template "$$(basename "$$chart")" "$$chart" -f "$$profile" > /dev/null; \
