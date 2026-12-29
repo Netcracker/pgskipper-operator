@@ -1,14 +1,43 @@
 FROM golang:1.27-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
+ARG GOLANGCI_LINT_VERSION=2.15.0
+ARG APK_REPO=""
+
 COPY build/alpine-repositories /etc/apk/repositories
+
+RUN set -eu; \
+    if [ -n "$APK_REPO" ]; then \
+        apk_mirror="${APK_REPO%/}/v3.22"; \
+        printf '%s\n' "$apk_mirror/main" "$apk_mirror/community" > /etc/apk/repositories; \
+    fi
 
 RUN apk add --upgrade --no-cache gcc
 RUN apk add --upgrade --no-cache build-base
+
+RUN wget -O /tmp/install-lint.sh https://golangci-lint.run/install.sh && \
+    sh /tmp/install-lint.sh -b /go/bin v${GOLANGCI_LINT_VERSION} && \
+    rm /tmp/install-lint.sh
 
 COPY . /workdir
 WORKDIR /workdir
 
 RUN go mod tidy
+
+# Check Go formatting
+RUN set -e; \
+    files="$(gofmt -l -s .)"; \
+    if [ -n "$files" ]; then \
+        echo "Go files requiring formatting:"; \
+        echo "$files"; \
+        exit 1; \
+    fi
+
+# Verify and test
+RUN CGO_ENABLED=1 go vet ./... && \
+    CGO_ENABLED=1 go test -v ./... && \
+    CGO_ENABLED=1 golangci-lint run --no-config --timeout=10m ./...
 
 RUN env GOOS=$TARGETOS GOARCH=$TARGETARCH CGO_ENABLED=1 go build -o /build/_output/query-exporter \
  				-gcflags all=-trimpath=${GOPATH} -asmflags all=-trimpath=${GOPATH}

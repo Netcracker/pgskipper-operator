@@ -1,4 +1,19 @@
+FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS script-check
+
+COPY docker/start.sh /start.sh
+
+RUN bash -n /start.sh
+
 FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+
+ARG APT_REPO=""
+ARG APT_SECURITY_REPO=""
+ARG PGDG_REPO=https://apt.postgresql.org/pub/repos/apt
+ARG PGDG_KEY_URL=https://www.postgresql.org/media/keys/ACCC4CF8.asc
+ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG PIGSTY_REPO=https://repo.pigsty.io/apt/pgsql/jammy
+ARG PIGSTY_KEY_URL=https://repo.pigsty.io/key
+ARG PIGSTY_PIN_ORIGIN=repo.pigsty.io
 
 USER root
 
@@ -12,20 +27,33 @@ RUN mkdir -p /var/lib/pgsql/data/ && mkdir -p /var/lib/pgsql/tmp_data/
 # fix for non-ha
 RUN mkdir /properties && touch /properties/empty-conf.conf
 
+RUN set -eu; \
+    if [ -n "$APT_REPO" ]; then \
+        sed -i \
+            -e "s|http://archive.ubuntu.com/ubuntu|${APT_REPO%/}|g" \
+            -e "s|http://ports.ubuntu.com/ubuntu-ports|${APT_REPO%/}|g" \
+            /etc/apt/sources.list; \
+    fi; \
+    security_repo="${APT_SECURITY_REPO:-$APT_REPO}"; \
+    if [ -n "$security_repo" ]; then \
+        sed -i "s|http://security.ubuntu.com/ubuntu|${security_repo%/}|g" \
+            /etc/apt/sources.list; \
+    fi
+
 # Install prerequisites for repository GPG validation
 RUN apt-get update && \
     apt-get install -y --no-install-recommends ca-certificates curl gnupg
 
 # Configure PostgreSQL repositories
 RUN mkdir -p /etc/apt/keyrings && \
-    curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc \
+    curl -fsSL "${PGDG_KEY_URL}" \
         -o /etc/apt/keyrings/pgdg.asc && \
     pgdg_fingerprint=$(gpg --show-keys --with-colons /etc/apt/keyrings/pgdg.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
     test "$pgdg_fingerprint" = "B97B0AFCAA1A47F044F244A07FCC7D46ACCC4CF8" && \
     chmod 0644 /etc/apt/keyrings/pgdg.asc && \
-    echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] https://apt.postgresql.org/pub/repos/apt jammy-pgdg main" \
+    echo "deb [signed-by=/etc/apt/keyrings/pgdg.asc] ${PGDG_REPO} jammy-pgdg main" \
     > /etc/apt/sources.list.d/pgdg.list && \
-    curl -fsSL https://repo.pigsty.io/key -o /tmp/pigsty.asc && \
+    curl -fsSL "${PIGSTY_KEY_URL}" -o /tmp/pigsty.asc && \
     pigsty_fingerprint=$(gpg --show-keys --with-colons /tmp/pigsty.asc | awk -F: '$1 == "fpr" {print $10; exit}') && \
     test "$pigsty_fingerprint" = "9592A7BC7A682E7333376E09E7935D8DB9BD8B20" && \
     gpg --batch --dearmor \
@@ -33,15 +61,15 @@ RUN mkdir -p /etc/apt/keyrings && \
         /tmp/pigsty.asc && \
     chmod 0644 /etc/apt/keyrings/pigsty.gpg && \
     rm -f /tmp/pigsty.asc && \
-    echo "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] https://repo.pigsty.io/apt/pgsql/jammy jammy main" \
+    echo "deb [signed-by=/etc/apt/keyrings/pigsty.gpg] ${PIGSTY_REPO} jammy main" \
     > /etc/apt/sources.list.d/pigsty.list && \
     printf '%s\n' \
     'Package: *' \
-    'Pin: origin repo.pigsty.io' \
+    "Pin: origin ${PIGSTY_PIN_ORIGIN}" \
     'Pin-Priority: 100' \
     '' \
     'Package: postgresql-19-pgnodemx postgresql-19-decoderbufs' \
-    'Pin: origin repo.pigsty.io' \
+    "Pin: origin ${PIGSTY_PIN_ORIGIN}" \
     'Pin-Priority: 500' \
     > /etc/apt/preferences.d/pigsty
 RUN ls -la /etc/apt/
@@ -111,7 +139,7 @@ RUN apt-get install -y protobuf-compiler
 
 WORKDIR /tmp
 
-COPY ./docker/start.sh /start.sh
+COPY --from=script-check /start.sh /start.sh
 
 RUN chgrp 0 /etc &&  \
     chmod g+w /etc && \
