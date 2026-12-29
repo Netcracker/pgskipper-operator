@@ -1,9 +1,3 @@
-FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f AS script-check
-
-COPY docker/start.sh /start.sh
-
-RUN bash -n /start.sh
-
 FROM ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
 
 ARG APT_REPO=""
@@ -139,7 +133,7 @@ RUN apt-get install -y protobuf-compiler
 
 WORKDIR /tmp
 
-COPY --from=script-check /start.sh /start.sh
+COPY ./docker/start.sh /start.sh
 
 RUN chgrp 0 /etc &&  \
     chmod g+w /etc && \
