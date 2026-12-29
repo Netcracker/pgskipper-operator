@@ -67,9 +67,6 @@ type Client struct {
 }
 
 func NewClient(host string, port int, username, password string, database string, ssl string) *Client {
-	username = url.PathEscape(username)
-	password = url.PathEscape(password)
-
 	c := &Client{
 		Host:      host,
 		Port:      port,
@@ -145,10 +142,11 @@ func (ca Client) getConnectionToDbWithUser(ctx context.Context, database string,
 }
 
 func (ca Client) getConnectionUrl(username string, password string, database string) string {
+	userinfo := url.UserPassword(username, password).String()
 	if ca.SSl == "on" {
-		return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?%s", username, password, ca.Host, ca.GetPort(), database, "sslmode=require")
+		return fmt.Sprintf("postgres://%s@%s:%d/%s?%s", userinfo, ca.Host, ca.GetPort(), database, "sslmode=require")
 	} else {
-		return fmt.Sprintf("postgres://%s:%s@%s:%d/%s", username, password, ca.Host, ca.GetPort(), database)
+		return fmt.Sprintf("postgres://%s@%s:%d/%s", userinfo, ca.Host, ca.GetPort(), database)
 	}
 }
 

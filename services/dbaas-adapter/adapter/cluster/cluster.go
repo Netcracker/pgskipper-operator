@@ -68,9 +68,6 @@ type ClusterAdapterImpl struct {
 }
 
 func NewAdapter(host string, port int, username, password string, database string, ssl string) *ClusterAdapterImpl {
-	username = url.PathEscape(username)
-	password = url.PathEscape(password)
-
 	c := &ClusterAdapterImpl{
 		Host:     host,
 		Port:     port,
@@ -146,10 +143,11 @@ func (ca ClusterAdapterImpl) getConnectionToDbWithUser(ctx context.Context, data
 }
 
 func (ca ClusterAdapterImpl) getConnectionUrl(username string, password string, database string) string {
+	userinfo := url.UserPassword(username, password).String()
 	if ca.SSl == "on" {
-		return fmt.Sprintf("postgres://%s:%s@%s:%d/%s?%s", username, password, ca.Host, ca.GetPort(), database, "sslmode=require")
+		return fmt.Sprintf("postgres://%s@%s:%d/%s?%s", userinfo, ca.Host, ca.GetPort(), database, "sslmode=require")
 	} else {
-		return fmt.Sprintf("postgres://%s:%s@%s:%d/%s", username, password, ca.Host, ca.GetPort(), database)
+		return fmt.Sprintf("postgres://%s@%s:%d/%s", userinfo, ca.Host, ca.GetPort(), database)
 	}
 }
 
