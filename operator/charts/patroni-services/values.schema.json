@@ -1249,7 +1249,7 @@
         },
         "dockerImage": {
           "type": "string",
-          "default": "docker.io/edoburu/pgbouncer:v1.25.1-p0"
+          "default": "docker.io/edoburu/pgbouncer:v1.26.2-p0"
         },
         "affinity": {
           "$ref": "#/$defs/affinity"

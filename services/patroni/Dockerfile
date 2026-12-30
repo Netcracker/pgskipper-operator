@@ -174,7 +174,7 @@ RUN cat /root/.pip/pip.conf
 # 2. Uninstall pip-managed setuptools, wheel, and jaraco
 # 3. Surgically delete system-managed setuptools and wheel folders (leaves pip intact)
 COPY requirements.txt /root/requirements.txt
-RUN python3 -m pip install -U setuptools==82.0.1 wheel==0.47.0 && \
+RUN python3 -m pip install -U setuptools==84.2.1 wheel==0.48.0 && \
     python3 -m pip install --no-cache-dir -r /root/requirements.txt && \
     python3 -m pip uninstall -y jaraco.context setuptools wheel && \
     rm -rf /usr/local/lib/python3.10/dist-packages/setuptools* \
