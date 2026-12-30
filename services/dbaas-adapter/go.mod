@@ -8,7 +8,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/stretchr/testify v1.12.1
-	github.com/valyala/fasthttp v1.82.0
+	github.com/valyala/fasthttp v1.83.0
 	go.uber.org/zap v1.28.0
 	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001
 	k8s.io/api v0.37.4
