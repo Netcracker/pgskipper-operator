@@ -22,6 +22,14 @@ RUN mkdir -p /var/lib/pgsql/data/ && mkdir -p /var/lib/pgsql/tmp_data/
 RUN mkdir /properties && touch /properties/empty-conf.conf
 
 RUN set -eu; \
+    for repo in "$APT_REPO" "$APT_SECURITY_REPO"; do \
+        case "$repo" in \
+            ""|http://*) ;; \
+            *) echo "APT mirrors must use HTTP"; exit 1 ;; \
+        esac; \
+    done
+
+RUN set -eu; \
     if [ -n "$APT_REPO" ]; then \
         sed -i \
             -e "s|http://archive.ubuntu.com/ubuntu|${APT_REPO%/}|g" \
