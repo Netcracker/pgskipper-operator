@@ -3,7 +3,7 @@ module github.com/Netcracker/pgskipper-dbaas-adapter/postgresql-dbaas-adapter
 go 1.27.5
 
 require (
-	github.com/Netcracker/qubership-dbaas-adapter-core v0.13.0
+	github.com/Netcracker/qubership-dbaas-adapter-core v0.14.0
 	github.com/gofiber/fiber/v2 v2.52.16
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.14.1

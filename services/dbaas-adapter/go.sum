@@ -1,7 +1,7 @@
 github.com/KyleBanks/depth v1.2.1 h1:5h8fQADFrWtarTdtDudMmGsC7GPbOAu6RVB3ffsVFHc=
 github.com/KyleBanks/depth v1.2.1/go.mod h1:jzSb9d0L43HxTQfT+oSA1EEp2q+ne2uh6XgeJcm8brE=
-github.com/Netcracker/qubership-dbaas-adapter-core v0.13.0 h1:RPt423n7xNmEzOd28Yw+ZqWX2f4/HmzHBwRDeU+Z42c=
-github.com/Netcracker/qubership-dbaas-adapter-core v0.13.0/go.mod h1:23N2B/J5pl0qP1lRFaEwoRC+0VW0g/NsMJ47xGx7RgQ=
+github.com/Netcracker/qubership-dbaas-adapter-core v0.14.0 h1:NzOaQxsE4RL3c3zA++qytInMf/770/pocmWb3uTX9HY=
+github.com/Netcracker/qubership-dbaas-adapter-core v0.14.0/go.mod h1:23N2B/J5pl0qP1lRFaEwoRC+0VW0g/NsMJ47xGx7RgQ=
 github.com/ansrivas/fiberprometheus/v2 v2.7.0 h1:09XiSzG0J7aZp7RviklngdWdDbSybKjhuWAstp003Gg=
 github.com/ansrivas/fiberprometheus/v2 v2.7.0/go.mod h1:hSJdO65lfnWW70Qn9uGdXXsUUSkckbhuw5r/KesygpU=
 github.com/armon/go-radix v0.0.0-20180808171621-7fddfc383310/go.mod h1:ufUuZ+zHj4x4TnLV4JWEpy2hxWSpsRywHrMgIH9cCH8=
