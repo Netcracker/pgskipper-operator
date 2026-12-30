@@ -5,11 +5,10 @@ ARG GOSUMDB=sum.golang.org
 ARG GOLANGCI_LINT_VERSION=2.15.0
 ARG APK_REPO=""
 
-COPY build/alpine-repositories /etc/apk/repositories
-
 RUN set -eu; \
     if [ -n "$APK_REPO" ]; then \
-        apk_mirror="${APK_REPO%/}/v3.22"; \
+        alpine_release="$(cat /etc/alpine-release)"; \
+        apk_mirror="${APK_REPO%/}/v${alpine_release%.*}"; \
         printf '%s\n' "$apk_mirror/main" "$apk_mirror/community" > /etc/apk/repositories; \
     fi
 
