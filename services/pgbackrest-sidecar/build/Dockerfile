@@ -1,6 +1,11 @@
+ARG GOLANGCI_LINT_IMAGE=golangci/golangci-lint:v2.15.0-alpine
+
+FROM --platform=$BUILDPLATFORM ${GOLANGCI_LINT_IMAGE} AS linter
+
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
 
-ENV GOSUMDB=off
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=off
 
 WORKDIR /workspace
 
@@ -10,11 +15,27 @@ COPY go.sum go.sum
 
 RUN go mod download
 
+COPY --from=linter /usr/bin/golangci-lint /go/bin/golangci-lint
+
 # Copy the go source
 COPY main/ main/
 COPY pkg/ pkg/
 
 RUN go mod tidy
+
+# Check Go formatting
+RUN set -e; \
+    files="$(gofmt -l -s .)"; \
+    if [ -n "$files" ]; then \
+        echo "Go files requiring formatting:"; \
+        echo "$files"; \
+        exit 1; \
+    fi
+
+# Verify and test
+RUN CGO_ENABLED=0 go vet ./... && \
+    CGO_ENABLED=0 go test -v ./... && \
+    CGO_ENABLED=0 golangci-lint run --no-config --timeout=10m ./...
 
 # Build
 ARG TARGETOS TARGETARCH
@@ -23,10 +44,19 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o ./build/_output/
 
 FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 
+ARG APK_REPO=""
+
 ENV USER=postgres \
     HOME=/home/pg
 
 COPY build/build-pgbackrest.sh /tmp/build-pgbackrest.sh
+
+RUN set -eu; \
+    if [ -n "$APK_REPO" ]; then \
+        alpine_release="$(cat /etc/alpine-release)"; \
+        apk_mirror="${APK_REPO%/}/v${alpine_release%.*}"; \
+        printf '%s\n' "$apk_mirror/main" "$apk_mirror/community" > /etc/apk/repositories; \
+    fi
 
 # Install build dependencies and runtime dependencies
 RUN apk add --update --no-cache \

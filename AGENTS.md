@@ -89,6 +89,41 @@ CI runs `make verify` in `.github/workflows/pre-check.yaml`.
 If the root Makefile is missing on the current branch, do not claim that
 `make verify` ran; report the missing prerequisite.
 
+### Local CI
+
+Before reporting any change as completed, run the local CI
+pipeline from the repository root:
+
+```bash
+act workflow_dispatch
+```
+
+To build all configured components:
+
+```bash
+act workflow_dispatch --env LOCAL_BUILD_ALL=true
+```
+
+- Pass: the workflow exits with code `0`.
+- Fail: any build or verification step fails.
+- If local CI cannot run, report the blocker explicitly.
+- Do not report verification as successful if local CI fails or is skipped.
+
+`act` requires Docker. `.actrc` limits the run to the `build` job in
+`.github/workflows/build.yaml` and the prechecks that the job depends on.
+Without `LOCAL_BUILD_ALL=true`, only components changed relative to
+`origin/main` are built. Images are built for `linux/amd64` and are not pushed.
+
+#### Helm Precheck
+
+The local CI run includes a Helm precheck: `helm lint`, `helm template`, and
+`kubeconform` for every chart. For a faster check after a chart change, run
+`make verify-helm`. It does not run `kubeconform`, so it does not replace the
+precheck.
+
+The local CI run does not run `.github/workflows/pre-check.yaml`, so run
+`make verify` separately.
+
 ## Robot Integration Tests
 
 After any change under `operator/`, run a relevant Robot suite against an

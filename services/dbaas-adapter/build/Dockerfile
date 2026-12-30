@@ -1,4 +1,11 @@
+ARG GOLANGCI_LINT_IMAGE=golangci/golangci-lint:v2.15.0-alpine
+
+FROM --platform=$BUILDPLATFORM ${GOLANGCI_LINT_IMAGE} AS linter
+
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine3.25@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS builder
+
+ARG GOPROXY=https://proxy.golang.org,direct
+ARG GOSUMDB=sum.golang.org
 
 WORKDIR /workspace
 
@@ -8,10 +15,26 @@ COPY go.sum go.sum
 
 RUN go mod download
 
+COPY --from=linter /usr/bin/golangci-lint /go/bin/golangci-lint
+
 # Copy the go source
 COPY adapter/ adapter/
 
 RUN go mod tidy
+
+# Check Go formatting
+RUN set -e; \
+    files="$(gofmt -l -s .)"; \
+    if [ -n "$files" ]; then \
+        echo "Go files requiring formatting:"; \
+        echo "$files"; \
+        exit 1; \
+    fi
+
+# Verify and test
+RUN CGO_ENABLED=0 go vet ./... && \
+    CGO_ENABLED=0 go test -v ./... && \
+    CGO_ENABLED=0 golangci-lint run --no-config --timeout=10m ./...
 
 # Build
 ARG TARGETOS TARGETARCH

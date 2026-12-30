@@ -38,6 +38,9 @@ spec:
 {{ end }}
     spec:
       serviceAccountName: patroni-sa
+      {{ if .Values.operator.priorityClassName }}
+      priorityClassName: {{ .Values.operator.priorityClassName }}
+      {{ end }}
       {{ if .Values.operator.affinity }}
       affinity: {{ .Values.operator.affinity | toJson }}
       {{ else if .Values.affinity }}
@@ -48,9 +51,6 @@ spec:
         - name: patroni-core-operator
           image: {{ template "find_image" (dict "deployName" "patroni_core" "SERVICE_NAME" "patroni-core" "vals" .Values "default" .Values.operator.image) }}
           imagePullPolicy: {{ default "IfNotPresent" .Values.imagePullPolicy }}
-          {{ if .Values.operator.priorityClassName }}
-          priorityClassName: {{ .Values.operator.priorityClassName }}
-          {{ end }}
           resources:
             limits:
               cpu: {{ default "50m" .Values.operator.resources.limits.cpu  }}
@@ -70,7 +70,6 @@ spec:
               readOnly: true
           {{ end }}
           {{ end }}
-          volumeMounts:
             - mountPath: /var/run/secrets/postgresql/postgres-credentials
               name: postgres-credentials
               readOnly: true
@@ -161,7 +160,6 @@ spec:
             secretName: {{ default "cloudsql-instance-credentials" .Values.externalDataBase.authSecretName }}
       {{ end }}
       {{ end }}
-      volumes:
         - name: postgres-credentials
           secret:
             defaultMode: 420

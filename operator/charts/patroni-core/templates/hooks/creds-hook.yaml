@@ -3,10 +3,7 @@ kind: Job
 metadata:
   name: "credentials-saver"
   labels:
-{{- if .Values.podLabels }}
-{{ .Values.podLabels | toYaml | nindent 4 }}
-{{- end }}
-{{ include "kubernetes.labels" . | nindent 4 }}
+    {{- mergeOverwrite (.Values.podLabels | default dict | deepCopy) (include "kubernetes.labels" . | fromYaml) | toYaml | nindent 4 }}
   annotations:
     "helm.sh/hook": pre-install, pre-upgrade
     "helm.sh/hook-weight": "2"
@@ -16,10 +13,7 @@ spec:
     metadata:
       name: "credentials-saver"
       labels:
-{{- if .Values.podLabels }}
-{{ .Values.podLabels | toYaml | nindent 8 }}
-{{- end }}
-{{ include "kubernetes.labels" . | nindent 8 }}
+        {{- mergeOverwrite (.Values.podLabels | default dict | deepCopy) (include "kubernetes.labels" . | fromYaml) | toYaml | nindent 8 }}
     spec:
       restartPolicy: Never
       serviceAccountName: hook-sa
